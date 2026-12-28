@@ -254,6 +254,7 @@ struct TimedExcerpt {
 #[derive(Clone)]
 struct Server {
     engine: Arc<Engine>,
+    version: String,
 }
 
 /// `keys` (ID か名前) に一致するデバイス。`keys` が無ければ `default` を満たすもの。
@@ -529,7 +530,7 @@ fn analyze_voice_balance(engine: &Engine, params: BalanceParams) -> Result<Balan
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("onpachan", env!("CARGO_PKG_VERSION")))
+            .with_server_info(Implementation::new("onpachan", &self.version))
             .with_instructions(INSTRUCTIONS)
     }
 }
@@ -546,13 +547,22 @@ impl Drop for Listening {
     }
 }
 
-#[derive(Default)]
 pub struct McpServer {
+    version: String,
     listening: tokio::sync::Mutex<Option<Listening>>,
     error: Mutex<Option<String>>,
 }
 
 impl McpServer {
+    /// `version` は、クライアントに伝えるアプリのバージョン。
+    pub fn new(version: String) -> Self {
+        Self {
+            version,
+            listening: Default::default(),
+            error: Default::default(),
+        }
+    }
+
     /// 待ち受けられていなければその理由。
     pub fn error(&self) -> Option<String> {
         self.error.lock().unwrap().clone()
@@ -566,7 +576,7 @@ impl McpServer {
             return;
         }
         *listening = None;
-        let result = serve(engine.clone(), port).await;
+        let result = serve(engine.clone(), self.version.clone(), port).await;
         *self.error.lock().unwrap() = result.as_ref().err().map(|e| e.to_string());
         *listening = result.ok();
     }
@@ -596,13 +606,14 @@ impl Listener for IdleClosing {
     }
 }
 
-async fn serve(engine: Arc<Engine>, port: u16) -> io::Result<Listening> {
+async fn serve(engine: Arc<Engine>, version: String, port: u16) -> io::Result<Listening> {
     let listener = IdleClosing(TcpListener::bind(("127.0.0.1", port)).await?);
     let token = CancellationToken::new();
     let service = StreamableHttpService::new(
         move || {
             Ok(Server {
                 engine: engine.clone(),
+                version: version.clone(),
             })
         },
         Arc::new(LocalSessionManager::default()),

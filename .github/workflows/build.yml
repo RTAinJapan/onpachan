@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  # release.yml が、バージョンを指定して呼び出す
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -28,6 +34,10 @@ jobs:
             ~/.cargo/registry
             src-tauri/target
           key: cargo-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+      # exe・インストーラー・MCPのバージョンは、すべて package.json から決まる
+      - name: Set version
+        if: inputs.version
+        run: npm version "${{ inputs.version }}" --no-git-tag-version --allow-same-version
       - run: npm ci
       - run: npm run tauri build
       - run: cargo test --lib

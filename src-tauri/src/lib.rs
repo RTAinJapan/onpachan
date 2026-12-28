@@ -186,7 +186,7 @@ pub fn run() {
             let engine = Arc::new(Engine::new(config::default_path()?));
             let config = engine.config().0;
             app.manage(engine.clone());
-            app.manage(McpServer::default());
+            app.manage(McpServer::new(app.package_info().version.to_string()));
             app.manage(Mutex::new(UiHealth {
                 last_seen: Instant::now(),
                 leaking: false,

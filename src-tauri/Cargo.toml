@@ -1,6 +1,5 @@
 [package]
 name = "onpachan"
-version = "0.1.0"
 description = "Per-device LUFS monitor with an MCP server"
 edition = "2024"
 rust-version = "1.95"

@@ -1,0 +1,87 @@
+name: Release
+
+# 次のどちらかで起動し、GitHub Releaseを作成する。
+#
+# 1. ActionsのGUIから「Run workflow」でversion (例: 1.0.0) を入力
+#    → ビルドとテストが通ったら、選択したブランチの最新コミットにv1.0.0タグを作成してリリース
+# 2. ローカルからタグをpush
+#    git tag v1.0.0 && git push origin v1.0.0
+#
+# Releaseに添付するもの (zipにはまとめない):
+# - onpachan-vX.Y.Z.exe       … 単体で起動する版
+# - onpachan-vX.Y.Z-setup.exe … インストーラー
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "リリースするバージョン (semver。例: 1.0.0 / 1.1.0-rc.1)"
+        required: true
+        type: string
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Resolve and validate version
+        id: version
+        env:
+          RAW: ${{ inputs.version || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 先頭のvは有無どちらでも受け付ける
+          VERSION="${RAW#v}"
+          # ビルドメタデータ (+以降) は、インストーラーのバージョンに使えないので受け付けない
+          NUMBER='(0|[1-9][0-9]*)'
+          IDENTIFIER="($NUMBER|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+          if ! [[ "$VERSION" =~ ^$NUMBER\.$NUMBER\.$NUMBER(-$IDENTIFIER(\.$IDENTIFIER)*)?$ ]]; then
+            echo "::error::'$RAW' はリリースに使えるsemver形式ではありません (例: 1.0.0, 1.1.0-rc.1)"
+            exit 1
+          fi
+          # GUI実行時、既存タグの上書きは事故の元なので拒否する
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && \
+             gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" >/dev/null 2>&1; then
+            echo "::error::タグ v$VERSION は既に存在します。別のバージョンを指定してください。"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: verify
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.verify.outputs.version }}
+
+  release:
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: onpachan
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.verify.outputs.version }}
+        run: |
+          mv onpachan.exe "onpachan-$TAG.exe"
+          mv bundle/nsis/*-setup.exe "onpachan-$TAG-setup.exe"
+          FLAGS=(--title "$TAG" --generate-notes)
+          # 1.1.0-rc.1のようなプレリリース版はGitHub上でもPre-release扱いにする
+          if [[ "$TAG" == *-* ]]; then FLAGS+=(--prerelease); fi
+          # タグが無い場合 (GUI実行時) は、このワークフローを実行したコミットに作成される
+          gh release create "$TAG" "onpachan-$TAG.exe" "onpachan-$TAG-setup.exe" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" "${FLAGS[@]}"
