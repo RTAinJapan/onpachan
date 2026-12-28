@@ -36,7 +36,11 @@ jobs:
           git diff --stat
           npm run tauri build -- --no-bundle
           Copy-Item src-tauri/target/release/onpachan.exe C:\app\soak.exe
-          git checkout src/App.tsx
+          (Get-Content src-tauri/tauri.conf.json -Raw).Replace("connect-src ipc: http://ipc.localhost", "connect-src 'none'") | Set-Content src-tauri/tauri.conf.json
+          git diff --stat
+          npm run tauri build -- --no-bundle
+          Copy-Item src-tauri/target/release/onpachan.exe C:\app\soak-post.exe
+          git checkout src/App.tsx src-tauri/tauri.conf.json
       - name: Build the audio API test
         run: |
           Add-Content src-tauri/src/audio/wasapi.rs (Get-Content .github/verify/hammer.rs -Raw)
@@ -61,7 +65,7 @@ jobs:
   verify:
     needs: build
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v6
@@ -78,6 +82,9 @@ jobs:
           Import-Certificate cable.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher
           Start-Process cable\VBCABLE_Setup_x64.exe -ArgumentList '-i','-h' -Wait
           Start-Service audiosrv
+          foreach ($k in 'HKLM:', 'HKCU:') { foreach ($n in '', '\NonPackaged') {
+            $p = "$k\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone$n"
+            New-Item -Force $p | Out-Null; Set-ItemProperty $p Value Allow } }
           Start-Sleep 5
           Get-CimInstance Win32_SoundDevice | Format-List Name, Status
           Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Continue
@@ -87,7 +94,7 @@ jobs:
         continue-on-error: true
       - name: Verify
         run: |
-          python -u .github/verify/verify.py 6
+          python -u .github/verify/verify.py 15
       - uses: actions/upload-artifact@v6
         if: always()
         with:

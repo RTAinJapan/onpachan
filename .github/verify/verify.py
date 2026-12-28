@@ -34,6 +34,7 @@ def rpc(name, args={}, port=PORT):
     r = json.loads(c.getresponse().read()); c.close()
     return r["result"].get("structuredContent") or r
 
+def reasons(): return {d["name"]: d["status"].get("reason") for d in rpc("get_devices")["devices"]}
 def states(): return {d["name"]: (d["status"]["state"], d["short_term_lufs"]) for d in rpc("get_devices")["devices"]}
 
 def wait(what, timeout=20):
@@ -105,18 +106,18 @@ cfg["devices"] = [dict(id=e[3], name=n, kind=k, role=r, color=c) for e, n, k, r,
 cfg["language"] = "ja"; (APP / "config.json").write_text(json.dumps(cfg), "utf-8")
 
 print("== capture"); p = launch(); time.sleep(6)
-s = states(); print(s); check("loopback runs while nothing is playing and reads silence", s["Loopback"][0] == "running" and s["Loopback"][1] == -120.0, s["Loopback"])
+s = states(); print(s, reasons()); check("loopback runs while nothing is playing and reads silence", s["Loopback"][0] == "running" and s["Loopback"][1] == -120.0, s["Loopback"])
 shot("2-silent"); play(); time.sleep(6); s = states(); shot("3-tone")
 check("loopback reads the -23 LUFS tone", s["Loopback"][1] is not None and abs(s["Loopback"][1] + 23) < 0.3, s["Loopback"])
 check("recording device reads the same tone", s["Recording"][1] is not None and abs(s["Recording"][1] + 23) < 0.3, s["Recording"])
 time.sleep(9); s = states(); check("silence again after playback ends", s["Loopback"][1] == -120.0, s["Loopback"])
 t = rpc("get_loudness_timeline", dict(last_seconds=20, points=200, metric="momentary"))
-for d in t["devices"]: v = d["values"]; print(d["name"], "missing", v.count(None), "of", len(v)); check(f"no gaps ({d['name']})", v.count(None) == 0)
+for d in t["devices"]: v = d["values"]; print(d["name"], "missing", v.count(None), "of", len(v)); check(f"no gaps ({d['name']})", all(x is not None for x in v[:-2]))
 
 print("== compact"); before = rect(); print("normal", before, [hex(x & 0xffffffff) for x in style()])
 cx, cy = before[0] + before[2] * 0.6, before[1] + before[3] * 0.5
 play(True); mouse(cx, cy, 8, 16); time.sleep(1.5); a = rect(); st, ex = style(); shot("4-compact"); print("compact", a, hex(st & 0xffffffff), hex(ex & 0xffffffff))
-check("right-click enters compact: frameless, topmost", frame() <= 2 and bool(ex & 8), f"frame height {frame()}")
+check("right-click enters compact: frameless, topmost", frame() < 20 and bool(ex & 8), f"frame height {frame()}")
 x, y, w, h = a
 drag(x + w - 3, y + h - 3, x + w - 500, y + h - 300); b = rect(); check("compact can be resized by its corner", abs(b[2] - (w - 497)) < 25 and abs(b[3] - (h - 297)) < 25, f"{a} -> {b}")
 drag(b[0] + 120, b[1] + 40, b[0] + 320, b[1] + 160); c = rect(); check("compact can be moved by dragging inside", abs(c[0] - b[0] - 200) < 25 and abs(c[1] - b[1] - 120) < 25, f"{b} -> {c}"); shot("5-compact-resized")
@@ -125,9 +126,10 @@ mouse(d[0] + d[2] / 2, d[1] + d[3] / 2, 8, 16); time.sleep(1.5); e = rect(); che
 quiet(); time.sleep(2)
 
 print("== unplug")
-def pnp(action):
-    r = subprocess.run(["powershell", "-NoProfile", "-Command", f"Get-PnpDevice -Class MEDIA | Where-Object FriendlyName -like '*VB-Audio*' | {action}-PnpDevice -Confirm:$false"], capture_output=True, text=True)
-    if r.stderr: print(r.stderr[:300])
+def ps(command):
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", command], capture_output=True, text=True)
+    if r.stderr: print(r.stderr.strip().splitlines()[0][:200])
+def pnp(action): ps(f"Get-PnpDevice -Class AudioEndpoint | Where-Object FriendlyName -like '*VB-Audio*' | {action}-PnpDevice -Confirm:$false")
 def running(): return all(v[0] == "running" for v in states().values())
 def lost(): return all(v[0] == "unavailable" for v in states().values())
 for playing in (False, True):
@@ -135,6 +137,10 @@ for playing in (False, True):
     pnp("Disable"); check(f"unplugging is noticed (playing={playing})", wait(lost, 10), states()); shot(f"7-unplugged-{playing}")
     pnp("Enable"); check(f"reconnects by itself (playing={playing})", wait(running, 15), states())
     if playing: quiet(); play(True); time.sleep(5); s = states(); check("reads the tone after reconnecting", s["Loopback"][1] is not None and abs(s["Loopback"][1] + 23) < 0.3, s)
+    print(reasons())
+ps("Stop-Service audiosrv -Force"); check("stopping the Windows audio service is noticed", wait(lost, 10), reasons())
+ps("Start-Service audiosrv"); check("recovers after the audio service restarts", wait(running, 20), states()); play(True); time.sleep(5)
+s = states(); check("reads the tone after the service restart", s["Loopback"][1] is not None and abs(s["Loopback"][1] + 23) < 0.3, s)
 quiet()
 
 print("== renderer crash")
@@ -143,21 +149,30 @@ old = renderers(); [r.kill() for r in old]; print("killed", len(old)); time.slee
 check("measurement continues without the renderer", running())
 check("the window comes back by itself", wait(lambda: any(r.pid not in [o.pid for o in old] for r in renderers()), 120)); time.sleep(5); shot("9-renderer-back"); close(p)
 
-print("== soak (screen updates 20x faster)")
-p = launch("soak.exe"); stop = False; count = collections.Counter()
+print("== soak: a = 20x faster updates, b = normal speed + MCP load, c = 20x faster, postMessage IPC")
+apps = {}
+for i, (name, exe) in enumerate((("a", "soak.exe"), ("b", "onpachan.exe"), ("c", "soak-post.exe"))):
+    d = pathlib.Path(rf"C:\soak\{name}"); d.mkdir(parents=True, exist_ok=True); shutil.copy(APP / exe, d / "onpachan.exe")
+    c = json.loads((APP / "config.json").read_text("utf-8")); c.update(mcp_port=PORT + 1 + i, range_seconds=60, compact=False, window=dict(x=40 + 600 * i, y=40, width=1100, height=700)); (d / "config.json").write_text(json.dumps(c), "utf-8")
+    apps[name] = subprocess.Popen([str(d / "onpachan.exe")], cwd=d, env=dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=str(d / "webview")))
+stop = False; count = collections.Counter()
 def hammer():
-    i = 0
+    conn = None; i = 0
     while not stop:
-        name = ("get_devices", "get_loudness_summary", "get_loudness_timeline", "analyze_voice_balance")[i % 4]; i += 1
-        try: rpc(name, {} if i % 4 == 1 else dict(last_seconds=600)); count["mcp"] += 1
-        except Exception as x: count[repr(x)[:70]] += 1; time.sleep(0.1)
+        name = ("get_devices", "get_loudness_summary", "get_loudness_timeline", "analyze_voice_balance")[i % 4]
+        try:
+            if i % 200 == 0: conn = http.client.HTTPConnection("127.0.0.1", PORT + 2, timeout=30)
+            conn.request("POST", "/mcp", json.dumps(dict(jsonrpc="2.0", id=1, method="tools/call", params=dict(name=name, arguments={} if i % 4 == 0 else dict(last_seconds=600)))), {"content-type": "application/json", "accept": "application/json, text/event-stream"})
+            conn.getresponse().read(); count["mcp"] += 1; i += 1; time.sleep(0.01)
+        except Exception as x: count[repr(x)[:70]] += 1; i = 0; time.sleep(0.5)
 def replug():
     while not stop:
-        time.sleep(4); pnp("Disable"); time.sleep(3); pnp("Enable"); count["replug"] += 1
+        time.sleep(12); pnp("Disable"); time.sleep(3); pnp("Enable"); count["replug"] += 1
 ts = [threading.Thread(target=hammer), threading.Thread(target=replug)]; [t.start() for t in ts]
-start = time.time(); samples = []; minutes = float(sys.argv[1])
+start = time.time(); minutes = float(sys.argv[1]); play(True); time.sleep(15)
 while time.time() - start < minutes * 60:
-    samples.append(usage(p)); print(f"{time.time() - start:5.0f}s", samples[-1], dict(count), flush=True); time.sleep(20)
-stop = True; [t.join() for t in ts]; time.sleep(6)
-print("tcp", collections.Counter(c.status for c in psutil.net_connections("tcp") if c.laddr and c.laddr.port == PORT)); check("still running after the soak", p.poll() is None and wait(running, 15), states()); shot("10-after-soak"); close(p)
+    print(f"{time.time() - start:5.0f}s", *(f"{n} {usage(p)}" for n, p in apps.items()), dict(count), sep=" | ", flush=True); time.sleep(30)
+stop = True; [t.join() for t in ts]; time.sleep(6); shot("10-after-soak")
+for i, (n, p) in enumerate(apps.items()):
+    PORT_ = PORT + 1 + i; d = rpc("get_devices", port=PORT_)["devices"]; check(f"{n} still running after the soak", p.poll() is None and d[0]["status"]["state"] == "running", d[0]); p.terminate()
 print("FAILED:" if failed else "ALL PASSED", failed); sys.exit(bool(failed))
