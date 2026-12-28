@@ -94,3 +94,4 @@ cd src-tauri && cargo test --lib
 ```
 
 対象OSはWindowsです。Linuxでも、PulseAudio(またはpipewire-pulse)があれば開発・動作確認用に動きます。
+Linuxのロケールが `C.UTF-8` だとグラフ部品(uPlot)が起動時に止まって画面が真っ白になるので、`LANG=ja_JP.UTF-8` などを指定してください。
