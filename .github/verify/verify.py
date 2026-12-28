@@ -9,6 +9,7 @@ APP = pathlib.Path(r"C:\app"); PORT = 47108
 u = ctypes.windll.user32
 ctypes.windll.shcore.SetProcessDpiAwareness(2)
 failed = []
+sys.stdout.reconfigure(encoding="utf-8")
 
 def check(name, ok, detail=""):
     print(f"{'PASS' if ok else 'FAIL'}  {name}  {detail}", flush=True)
@@ -118,37 +119,6 @@ inf = str(pathlib.Path("cable/vbMmeCable64_win7.inf").resolve()); reboot = ctype
 ok = newdev.UpdateDriverForPlugAndPlayDevicesW(None, ctypes.c_wchar_p(HW), ctypes.c_wchar_p(inf), 1, ctypes.byref(reboot)); print("driver", ok, hex(ctypes.get_last_error() & 0xffffffff), "reboot", reboot.value)
 wait(lambda: len(active()) >= 16, 40); eps = active()
 for e in endpoints(): print(" ", e)
-
-print("== the same endpoint opened again in one process")
-import comtypes
-from ctypes import POINTER, HRESULT, c_void_p, c_uint32, c_int64, c_wchar_p, byref
-from comtypes import CLSCTX_ALL, COMMETHOD, IUnknown, GUID as G
-class IAudioClient(IUnknown):
-    _iid_ = G("{1CB9AD4C-DBFA-4c32-B178-C2F568A703B2}")
-    _methods_ = [COMMETHOD([], HRESULT, "Initialize", (["in"], c_uint32), (["in"], c_uint32), (["in"], c_int64), (["in"], c_int64), (["in"], c_void_p), (["in"], c_void_p)),
-        *[COMMETHOD([], HRESULT, n, (["in"], c_void_p)) for n in ("GetBufferSize", "GetStreamLatency", "GetCurrentPadding")],
-        COMMETHOD([], HRESULT, "IsFormatSupported", (["in"], c_uint32), (["in"], c_void_p), (["in"], c_void_p)), COMMETHOD([], HRESULT, "GetMixFormat", (["in"], c_void_p)),
-        COMMETHOD([], HRESULT, "GetDevicePeriod", (["in"], c_void_p), (["in"], c_void_p)), COMMETHOD([], HRESULT, "Start")]
-class IMMDevice(IUnknown):
-    _iid_ = G("{D666063F-1587-4E43-81F1-B948E807363F}")
-    _methods_ = [COMMETHOD([], HRESULT, "Activate", (["in"], c_void_p), (["in"], c_uint32), (["in"], c_void_p), (["out"], POINTER(POINTER(IAudioClient))))]
-class IMMDeviceEnumerator(IUnknown):
-    _iid_ = G("{A95664D2-9614-4F35-A746-DE8DB63617E6}")
-    _methods_ = [COMMETHOD([], HRESULT, "EnumAudioEndpoints", (["in"], c_uint32), (["in"], c_uint32), (["in"], c_void_p)), COMMETHOD([], HRESULT, "GetDefaultAudioEndpoint", (["in"], c_uint32), (["in"], c_uint32), (["in"], c_void_p)),
-        COMMETHOD([], HRESULT, "GetDevice", (["in"], c_wchar_p), (["out"], POINTER(POINTER(IMMDevice))))]
-keep = []
-def probe(id, loop):
-    step = "GetDevice"
-    try:
-        en = comtypes.CoCreateInstance(G("{BCDE0395-E52F-467C-8E3D-C4579291692E}"), IMMDeviceEnumerator, CLSCTX_ALL); d = en.GetDevice(id); step = "Activate"
-        c = d.Activate(byref(IAudioClient._iid_), CLSCTX_ALL, None); step = "GetMixFormat"; f = c_void_p(); c.GetMixFormat(byref(f)); step = "Initialize"
-        c.Initialize(0, 0x20000 if loop else 0, 20_000_000, 0, f, None); step = "Start"; c.Start(); keep.append(c); return "ok"
-    except comtypes.COMError as x: return f"{step} {x.hresult & 0xffffffff:#x}"
-    except OSError as x: return f"{step} {x.winerror & 0xffffffff:#x}"
-for flow in ("Capture", "Render"):
-    e = next(e for e in eps if e[0] == flow); cased = [e[3], e[3].upper(), "".join(ch.upper() if i % 2 else ch for i, ch in enumerate(e[3]))]
-    print(flow, "same id x3:", [probe(e[3], flow == "Render") for _ in range(3)], "| other case x3:", [probe(x, flow == "Render") for x in cased])
-keep.clear()
 
 print("== distinct devices:", len(eps)); import sounddevice as sd, numpy as np
 api = next(i for i, a in enumerate(sd.query_hostapis()) if "WASAPI" in a["name"]); outs = [i for i, d in enumerate(sd.query_devices()) if d["hostapi"] == api and d["max_output_channels"] > 0]
