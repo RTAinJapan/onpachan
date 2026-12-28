@@ -1,0 +1,67 @@
+import type { Live, Metric, MonitoredDevice, Stats, Status } from "./backend";
+import { Problem } from "./controls";
+import { formatLevel } from "./LoudnessChart";
+import { type Key, useTranslate } from "./i18n";
+
+interface Props {
+  device: MonitoredDevice;
+  live: Live | undefined;
+  stats: Stats | undefined;
+  metric: Metric;
+}
+
+/** デバイス 1 台分の数値。グラフの右端、いまの音量を指すメーターの隣に置く。 */
+export function Readout({ device, live, stats, metric }: Props) {
+  const t = useTranslate();
+  // ラウドネスメーターで使われている略称をそのまま出す。
+  const figures: [string, Key, number | null | undefined][] = [
+    ["I", "integrated", stats?.integrated_lufs],
+    ["LRA", "loudnessRange", stats?.loudness_range_lu],
+    ["TP", "truePeak", stats?.max_true_peak_dbtp],
+  ];
+  const [whole, fraction] = formatLevel(live?.[metric]).split(".");
+  return (
+    <section className="readout">
+      <h2 title={device.name}>
+        <span className="line-key" style={{ background: `var(--device-${device.color})` }} />
+        <span>{device.name}</span>
+      </h2>
+      <p className="level">
+        {live?.status.state === "unavailable" ? (
+          <Unavailable status={live.status} />
+        ) : (
+          <>
+            {whole}
+            {fraction && <span>.{fraction}</span>}
+          </>
+        )}
+      </p>
+      <dl>
+        {figures.map(
+          ([label, name, value]) =>
+            value != null && (
+              <div key={label} title={t(name)}>
+                <dt>{label}</dt>
+                <dd>{formatLevel(value)}</dd>
+              </div>
+            ),
+        )}
+      </dl>
+    </section>
+  );
+}
+
+/** 本体が返す理由に含まれる、Windows のエラー番号。 */
+const CAUSES: [string, Key][] = [
+  ["0x88890004", "causeRemoved"],
+  ["0x80070490", "causeRemoved"],
+  ["0x8889000A", "causeInUse"],
+  ["0x88890010", "causeService"],
+  ["0x80070005", "causeDenied"],
+];
+
+export function Unavailable({ status }: { status: Extract<Status, { state: "unavailable" }> }) {
+  const t = useTranslate();
+  const cause = CAUSES.find(([code]) => status.reason.includes(code));
+  return <Problem icon="unplugged" detail={cause ? t(cause[1]) : status.reason} />;
+}

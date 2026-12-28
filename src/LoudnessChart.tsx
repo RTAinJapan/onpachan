@@ -1,8 +1,7 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 import type { Chart, MonitoredDevice } from "./backend";
-import { LanguageContext, useTranslate } from "./i18n";
 
 const TOP_LUFS = 0;
 const BOTTOM_LUFS = -60;
@@ -12,9 +11,10 @@ const TIME_AXIS_HEIGHT = 26;
 const PADDING_TOP = 8;
 const PADDING_BOTTOM = 6;
 
-export function formatLufs(value: number | null | undefined) {
+/** 計測していなければ「–」、無音なら「−∞」。 */
+export function formatLevel(value: number | null | undefined) {
   if (value == null) return "–";
-  return value <= SILENCE_LUFS ? "-∞" : value.toFixed(1);
+  return value <= SILENCE_LUFS ? "−∞" : value.toFixed(1).replace("-", "−");
 }
 
 interface Props {
@@ -86,7 +86,7 @@ export function LoudnessChart({ devices, allDevices, chart, levels, timeAxis, de
             gap: 4,
             incrs: [5, 10, 20, 30],
             // 両端の数字は上下の段の数字と重なるので省く。
-            values: (_, ticks) => ticks.map((v) => (v === TOP_LUFS || v === BOTTOM_LUFS ? "" : String(v))),
+            values: (_, ticks) => ticks.map((v) => (v === TOP_LUFS || v === BOTTOM_LUFS ? "" : `−${-v}`)),
           },
         ],
         series: [
@@ -152,10 +152,9 @@ export function LoudnessChart({ devices, allDevices, chart, levels, timeAxis, de
   );
 }
 
+/** 並びは右の数値と同じなので、デバイス名は繰り返さない。 */
 function Tooltip(props: { chart: Chart; index: number; left: number; devices: MonitoredDevice[]; plot: uPlot }) {
   const { chart, index, left, devices, plot } = props;
-  const t = useTranslate();
-  const language = useContext(LanguageContext);
   const x = plot.over.offsetLeft + left;
   const onRight = left > plot.over.clientWidth / 2;
   const time = new Date(chart.start_ms + index * chart.step_ms);
@@ -164,16 +163,13 @@ function Tooltip(props: { chart: Chart; index: number; left: number; devices: Mo
       className="tooltip"
       style={onRight ? { right: `calc(100% - ${x - 12}px)` } : { left: x + 12 }}
     >
-      <time>{time.toLocaleTimeString(language, { hour12: false })}</time>
+      <time>{formatTime(time, true)}</time>
       {devices.map((device) => {
         const value = chart.tracks.find((track) => track.id === device.id)?.values[index];
         return (
           <div key={device.id}>
             <span className="line-key" style={{ background: `var(--device-${device.color})` }} />
-            <strong>
-              {value == null ? t("noData") : value <= SILENCE_LUFS ? t("silent") : `${value.toFixed(1)} LUFS`}
-            </strong>
-            <span>{device.name}</span>
+            <strong>{formatLevel(value)}</strong>
           </div>
         );
       })}
@@ -205,8 +201,11 @@ function formatTicks(plot: uPlot, ticks: number[], _axis: number, _space: number
   return ticks.map((tick) => {
     // 右端に近い目盛りの文字は、はみ出して途中で切れるので出さない。
     if (plot.valToPos(tick, "x") > plot.over.clientWidth - 28) return "";
-    const time = new Date(tick * 1000);
-    const parts = [time.getHours(), time.getMinutes(), ...(increment < 60 ? [time.getSeconds()] : [])];
-    return parts.map((n) => String(n).padStart(2, "0")).join(":");
+    return formatTime(new Date(tick * 1000), increment < 60);
   });
+}
+
+function formatTime(time: Date, seconds: boolean) {
+  const parts = [time.getHours(), time.getMinutes(), ...(seconds ? [time.getSeconds()] : [])];
+  return parts.map((n) => String(n).padStart(2, "0")).join(":");
 }

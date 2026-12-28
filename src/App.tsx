@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { type AppState, type Chart, type Config, type ViewSettings, backend } from "./backend";
+import { type AppState, type Chart, type Config, type Live, type ViewSettings, backend } from "./backend";
 import { CompactView } from "./CompactView";
-import { DeviceDialog, McpDialog } from "./dialogs";
-import { DeviceHeader } from "./DeviceHeader";
+import { Icon, IconButton, Segmented } from "./controls";
 import { LanguageContext, formatDuration, useTranslate } from "./i18n";
 import { LoudnessChart } from "./LoudnessChart";
+import { Readout } from "./Readout";
+import { Settings } from "./Settings";
 import { usePoll } from "./usePoll";
 
 const RANGES = [30, 60, 300, 600, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 24 * 3600];
@@ -74,7 +75,7 @@ function Monitor({ state, refresh }: { state: AppState; refresh: () => void }) {
 interface FullViewProps {
   state: AppState;
   chart: Chart | undefined;
-  live: Awaited<ReturnType<typeof backend.live>>;
+  live: Live[];
   levels: Map<string, number | null>;
   act: (action: Promise<void>) => Promise<void>;
   onCompact: () => void;
@@ -82,7 +83,7 @@ interface FullViewProps {
 
 function FullView({ state, chart, live, levels, act, onCompact }: FullViewProps) {
   const t = useTranslate();
-  const [dialog, setDialog] = useState<"devices" | "mcp" | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const { config } = state;
   const { devices, layout, metric } = config;
 
@@ -91,46 +92,29 @@ function FullView({ state, chart, live, levels, act, onCompact }: FullViewProps)
     void act(backend.setView({ language, range_seconds, metric, layout, ...change }));
   };
   const lanes = layout === "split" ? devices.map((d) => [d]) : [devices];
+  const problems = [
+    state.config_error && `${t("configError")}\n${state.config_error}`,
+    state.mcp_error && `${t("mcpFailed")}\n${state.mcp_error}`,
+  ].filter((problem) => problem != null);
 
   return (
     <div className="app">
       <Toolbar
         config={config}
-        mcpFailed={state.mcp_error != null}
+        problems={problems}
         onChange={setView}
-        onDevices={() => setDialog("devices")}
-        onMcp={() => setDialog("mcp")}
         onCompact={onCompact}
+        onSettings={() => setSettingsOpen(true)}
       />
-      {state.config_error && (
-        <p className="banner problem" title={state.config_error}>
-          {t("configError")}
-        </p>
-      )}
       {devices.length === 0 ? (
-        <div className="empty">
-          <h1>{t("emptyTitle")}</h1>
-          <p>{t("emptyBody")}</p>
-          <button onClick={() => setDialog("devices")}>{t("devices")}</button>
-        </div>
+        <button className="first-device" onClick={() => setSettingsOpen(true)}>
+          {t("addDevice")}
+        </button>
       ) : (
-        <main className={layout}>
-          <div className="headers">
-            {devices.map((device) => (
-              <DeviceHeader
-                key={device.id}
-                device={device}
-                live={live.find((l) => l.id === device.id)}
-                stats={chart?.tracks.find((track) => track.id === device.id)?.stats}
-                metric={metric}
-                onRoleChange={(role) => void act(backend.setRole(device.id, role))}
-              />
-            ))}
-          </div>
-          <div className="charts">
-            {lanes.map((lane, i) => (
+        <main>
+          {lanes.map((lane, i) => (
+            <section className="lane" key={lane.map((d) => d.id).join()}>
               <LoudnessChart
-                key={lane.map((d) => d.id).join()}
                 devices={lane}
                 allDevices={devices}
                 chart={chart}
@@ -138,19 +122,28 @@ function FullView({ state, chart, live, levels, act, onCompact }: FullViewProps)
                 timeAxis={i === lanes.length - 1}
                 dense={false}
               />
-            ))}
-          </div>
+              <div className="readouts">
+                {lane.map((device) => (
+                  <Readout
+                    key={device.id}
+                    device={device}
+                    live={live.find((l) => l.id === device.id)}
+                    stats={chart?.tracks.find((track) => track.id === device.id)?.stats}
+                    metric={metric}
+                  />
+                ))}
+              </div>
+            </section>
+          ))}
         </main>
       )}
-      {dialog === "devices" && (
-        <DeviceDialog
-          monitored={devices}
-          onToggle={(device, monitor) => void act(monitor ? backend.addDevice(device) : backend.removeDevice(device.id))}
-          onClose={() => setDialog(null)}
+      {settingsOpen && (
+        <Settings
+          state={state}
+          act={act}
+          onLanguageChange={(language) => setView({ language })}
+          onClose={() => setSettingsOpen(false)}
         />
-      )}
-      {dialog === "mcp" && (
-        <McpDialog state={state} onPortChange={(port) => act(backend.setMcpPort(port))} onClose={() => setDialog(null)} />
       )}
     </div>
   );
@@ -158,62 +151,60 @@ function FullView({ state, chart, live, levels, act, onCompact }: FullViewProps)
 
 interface ToolbarProps {
   config: Config;
-  mcpFailed: boolean;
+  problems: string[];
   onChange: (change: Partial<ViewSettings>) => void;
-  onDevices: () => void;
-  onMcp: () => void;
   onCompact: () => void;
+  onSettings: () => void;
 }
 
-function Toolbar({ config, mcpFailed, onChange, onDevices, onMcp, onCompact }: ToolbarProps) {
+/** 運用中に切り替えるものだけを置く。 */
+function Toolbar({ config, problems, onChange, onCompact, onSettings }: ToolbarProps) {
   const t = useTranslate();
-  const { language, range_seconds, metric, layout } = config;
+  const { devices, language, range_seconds, metric, layout } = config;
   // 設定ファイルを手で編集して一覧にない期間にしていても、そのまま選択中として出す。
   const ranges = RANGES.includes(range_seconds) ? RANGES : [...RANGES, range_seconds].sort((a, b) => a - b);
   return (
     <header className="toolbar">
-      <label>
-        {t("range")}
-        <select value={range_seconds} onChange={(e) => onChange({ range_seconds: Number(e.target.value) })}>
-          {ranges.map((seconds) => (
-            <option key={seconds} value={seconds}>
-              {formatDuration(seconds, language)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <select
-        aria-label={t("metric")}
-        value={metric}
-        onChange={(e) => onChange({ metric: e.target.value as Config["metric"] })}
-      >
-        <option value="short_term">{t("shortTerm")}</option>
-        <option value="momentary">{t("momentary")}</option>
-      </select>
-      <div className="segmented" role="radiogroup" aria-label={t("layout")}>
-        {(["split", "overlay"] as const).map((value) => (
-          <label key={value}>
-            <input type="radio" name="layout" checked={layout === value} onChange={() => onChange({ layout: value })} />
-            {t(value)}
-          </label>
-        ))}
-      </div>
+      {devices.length > 0 && (
+        <>
+          <select
+            aria-label={t("range")}
+            title={t("range")}
+            value={range_seconds}
+            onChange={(e) => onChange({ range_seconds: Number(e.target.value) })}
+          >
+            {ranges.map((seconds) => (
+              <option key={seconds} value={seconds}>
+                {formatDuration(seconds, language)}
+              </option>
+            ))}
+          </select>
+          <Segmented
+            label={t("metric")}
+            value={metric}
+            options={[
+              { value: "short_term", content: "S", title: t("shortTerm") },
+              { value: "momentary", content: "M", title: t("momentary") },
+            ]}
+            onChange={(metric) => onChange({ metric })}
+          />
+          <Segmented
+            label={t("layout")}
+            value={layout}
+            options={[
+              { value: "split", content: <Icon name="split" />, title: t("split") },
+              { value: "overlay", content: <Icon name="overlay" />, title: t("overlay") },
+            ]}
+            onChange={(layout) => onChange({ layout })}
+          />
+        </>
+      )}
       <span className="spacer" />
-      <button onClick={onDevices}>{t("devices")}</button>
-      <button onClick={onMcp} className={mcpFailed ? "problem" : undefined}>
-        MCP
-      </button>
-      <button onClick={onCompact} title={t("compactHint")}>
-        {t("compact")}
-      </button>
-      <select
-        aria-label={t("language")}
-        value={language}
-        onChange={(e) => onChange({ language: e.target.value as Config["language"] })}
-      >
-        <option value="ja">日本語</option>
-        <option value="en">English</option>
-      </select>
+      {problems.length > 0 && (
+        <IconButton icon="warning" label={problems.join("\n\n")} className="problem" onClick={onSettings} />
+      )}
+      <IconButton icon="shrink" label={t("compact")} onClick={onCompact} />
+      <IconButton icon="settings" label={t("settings")} onClick={onSettings} />
     </header>
   );
 }

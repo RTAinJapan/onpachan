@@ -1,7 +1,9 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type MouseEvent, useEffect, useState } from "react";
 import type { Chart, Config, Live, MonitoredDevice } from "./backend";
-import { LoudnessChart, formatLufs } from "./LoudnessChart";
+import { IconButton } from "./controls";
+import { LoudnessChart, formatLevel } from "./LoudnessChart";
+import { Unavailable } from "./Readout";
 import { useTranslate } from "./i18n";
 
 interface Props {
@@ -37,7 +39,7 @@ export function CompactView({ config, chart, live, levels, onExit }: Props) {
   const dense = size.height / lanes.length < DENSE_HEIGHT || size.width < DENSE_WIDTH;
   return (
     <div className={dense ? "compact dense" : "compact"} onMouseDown={onMouseDown}>
-      {lanes.length === 0 && <p className="muted">{t("emptyTitle")}</p>}
+      {lanes.length === 0 && <p className="muted">{t("noDevices")}</p>}
       {lanes.map((lane, i) => (
         <div className="lane" key={lane.map((d) => d.id).join()}>
           <div className="labels">
@@ -55,23 +57,21 @@ export function CompactView({ config, chart, live, levels, onExit }: Props) {
           />
         </div>
       ))}
-      <button className="exit" onClick={onExit} title={t("exitCompact")} aria-label={t("exitCompact")}>
-        <svg viewBox="0 0 16 16" aria-hidden>
-          <path d="M9.5 2.5h4v4M13 3 9 7M6.5 13.5h-4v-4M3 13l4-4" />
-        </svg>
-      </button>
+      <IconButton icon="expand" label={t("exitCompact")} className="exit" onClick={onExit} />
     </div>
   );
 }
 
 function Label({ device, live, metric }: { device: MonitoredDevice; live: Live | undefined; metric: Config["metric"] }) {
-  const t = useTranslate();
-  const unavailable = live?.status.state === "unavailable";
   return (
     <span className="label">
       <span className="line-key" style={{ background: `var(--device-${device.color})` }} />
       <span className="name">{device.name}</span>
-      {unavailable ? <span className="problem">{t("noData")}</span> : <strong>{formatLufs(live?.[metric])}</strong>}
+      {live?.status.state === "unavailable" ? (
+        <Unavailable status={live.status} />
+      ) : (
+        <strong>{formatLevel(live?.[metric])}</strong>
+      )}
     </span>
   );
 }
