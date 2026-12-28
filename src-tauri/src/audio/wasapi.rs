@@ -6,16 +6,18 @@
 
 use std::{marker::PhantomData, ptr, slice};
 
-use anyhow::bail;
+use anyhow::{anyhow, bail};
 use windows::{
     Win32::{
         Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
+        Foundation::{E_ACCESSDENIED, ERROR_NOT_FOUND},
         Media::{
             Audio::{
-                AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
-                DEVICE_STATE_ACTIVE, IAudioCaptureClient, IAudioClient, IMMDevice,
-                IMMDeviceEnumerator, IMMEndpoint, MMDeviceEnumerator, WAVEFORMATEX,
-                WAVEFORMATEXTENSIBLE, eAll, eCapture,
+                AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_E_DEVICE_IN_USE, AUDCLNT_E_DEVICE_INVALIDATED,
+                AUDCLNT_E_SERVICE_NOT_RUNNING, AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_LOOPBACK, DEVICE_STATE_ACTIVE, IAudioCaptureClient,
+                IAudioClient, IMMDevice, IMMDeviceEnumerator, IMMEndpoint, MMDeviceEnumerator,
+                WAVEFORMATEX, WAVEFORMATEXTENSIBLE, eAll, eCapture,
             },
             KernelStreaming::WAVE_FORMAT_EXTENSIBLE,
             Multimedia::{KSDATAFORMAT_SUBTYPE_IEEE_FLOAT, WAVE_FORMAT_IEEE_FLOAT},
@@ -25,7 +27,7 @@ use windows::{
             CoUninitialize, STGM_READ,
         },
     },
-    core::{HSTRING, Interface, Result},
+    core::{Error, HSTRING, Interface, Result},
 };
 
 use super::{DeviceInfo, DeviceKind};
@@ -105,6 +107,10 @@ pub struct Source {
 
 impl Source {
     pub fn open(id: &str) -> anyhow::Result<Self> {
+        Self::try_open(id).map_err(explain)
+    }
+
+    fn try_open(id: &str) -> anyhow::Result<Self> {
         let com = Com::new()?;
         unsafe {
             let device = enumerator()?.GetDevice(&HSTRING::from(id))?;
@@ -139,6 +145,11 @@ impl Source {
 
     /// 前回から届いた分を `samples` に追加する。デバイスが外されたり設定が変わったりするとエラーになる。
     pub fn read(&mut self, samples: &mut Vec<f32>) -> anyhow::Result<()> {
+        self.try_read(samples)
+            .map_err(|error| explain(error.into()))
+    }
+
+    fn try_read(&mut self, samples: &mut Vec<f32>) -> Result<()> {
         unsafe {
             while self.capture.GetNextPacketSize()? > 0 {
                 let (mut data, mut frames, mut flags) = (ptr::null_mut(), 0, 0);
@@ -158,6 +169,22 @@ impl Source {
         }
         Ok(())
     }
+}
+
+/// Windows が説明文を持たないエラーと、説明文だけでは原因が分からないエラーを言い換える。
+fn explain(error: anyhow::Error) -> anyhow::Error {
+    let Some(code) = error.downcast_ref::<Error>().map(Error::code) else {
+        return error;
+    };
+    let reason = match code {
+        AUDCLNT_E_DEVICE_INVALIDATED => "the device was removed, disabled or reconfigured",
+        AUDCLNT_E_DEVICE_IN_USE => "another app is using the device exclusively",
+        AUDCLNT_E_SERVICE_NOT_RUNNING => "the Windows Audio service is not running",
+        E_ACCESSDENIED => "Windows denied access; check its microphone privacy settings",
+        _ if code == ERROR_NOT_FOUND.to_hresult() => "the device is not connected",
+        _ => return error,
+    };
+    anyhow!("{reason} ({code})")
 }
 
 /// 共有モードのミキサーは 32bit 浮動小数点で動いているので、実際には必ず真になる。

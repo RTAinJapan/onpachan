@@ -31,35 +31,66 @@ struct AppState {
 
 type EngineState<'a> = State<'a, Arc<Engine>>;
 
-/// 画面から最後に状態を取りに来た時刻。
-struct LastSeen(Mutex<Instant>);
+/// 画面が健全に動いているかを見張るための記録。
+struct UiHealth {
+    /// 最後に状態を取りに来た時刻。
+    last_seen: Instant,
+    /// 本体との通信が、メモリーの漏れる予備の経路に切り替わっている。
+    leaking: bool,
+}
 
 /// これだけ画面からの呼び出しが途絶えたら、描画プロセスが落ちたとみなす。
 /// ウィンドウが隠れている間は、画面側のタイマーが 1 分に 1 回まで間引かれる。
 const UI_TIMEOUT: Duration = Duration::from_secs(90);
 
+/// 予備の経路から戻すために読み込み直す間隔。元の経路が使えない環境で、繰り返し読み込み直さないようにする。
+const LEAK_RELOAD_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
 /// つけっぱなしでも止まったままにならないよう、定期的に見回って立て直す。
 fn keep_alive(window: &WebviewWindow) {
     let engine = window.state::<Arc<Engine>>();
-    let last_seen = window.state::<LastSeen>();
+    let ui = window.state::<Mutex<UiHealth>>();
+    let mut last_leak_reload: Option<Instant> = None;
     loop {
         thread::sleep(Duration::from_secs(10));
         // ほかのアプリがポートを使っていて待ち受けられなかった場合は、空いたら始める。
         tauri::async_runtime::block_on(window.state::<McpServer>().listen(&engine));
+
+        let mut ui = ui.lock().unwrap();
         // 描画プロセスが落ちると、計測は続いていても画面は死んだままになる。
-        let mut last_seen = last_seen.0.lock().unwrap();
-        if last_seen.elapsed() > UI_TIMEOUT {
-            *last_seen = Instant::now();
-            if let Err(error) = window.reload() {
-                eprintln!("cannot reload the window: {error}");
-            }
+        let dead = ui.last_seen.elapsed() > UI_TIMEOUT;
+        let leaking =
+            ui.leaking && last_leak_reload.is_none_or(|t| t.elapsed() > LEAK_RELOAD_INTERVAL);
+        if !dead && !leaking {
+            continue;
+        }
+        if leaking {
+            last_leak_reload = Some(Instant::now());
+            eprintln!("the window fell back to a leaking channel; reloading it");
+        } else {
+            eprintln!("the window stopped responding; reloading it");
+        }
+        ui.last_seen = Instant::now();
+        if let Err(error) = window.reload() {
+            eprintln!("cannot reload the window: {error}");
         }
     }
 }
 
 #[tauri::command]
-fn app_state(engine: EngineState, mcp: State<McpServer>, last_seen: State<LastSeen>) -> AppState {
-    *last_seen.0.lock().unwrap() = Instant::now();
+fn app_state(
+    engine: EngineState,
+    mcp: State<McpServer>,
+    ui: State<Mutex<UiHealth>>,
+    request: tauri::ipc::Request,
+) -> AppState {
+    // Tauri は本体との通信に一度でも失敗すると、以後ずっと予備の経路 (postMessage) を使う。
+    // WebView2 では、その経路は応答のたびに描画プロセスのメモリーを増やし続ける。
+    // このヘッダーは通常の経路にだけ付く。
+    *ui.lock().unwrap() = UiHealth {
+        last_seen: Instant::now(),
+        leaking: !request.headers().contains_key("tauri-callback"),
+    };
     let (config, config_error) = engine.config();
     AppState {
         config,
@@ -143,7 +174,10 @@ pub fn run() {
             let config = engine.config().0;
             app.manage(engine.clone());
             app.manage(McpServer::default());
-            app.manage(LastSeen(Mutex::new(Instant::now())));
+            app.manage(Mutex::new(UiHealth {
+                last_seen: Instant::now(),
+                leaking: false,
+            }));
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {

@@ -1,5 +1,15 @@
 import { useEffect, useState } from "react";
 
+/** 応答がこれだけ無ければ、失われたとみなす。 */
+const TIMEOUT_MS = 15_000;
+
+function withTimeout<T>(response: Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error("no response")), TIMEOUT_MS);
+    response.then(resolve, reject).finally(() => window.clearTimeout(timer));
+  });
+}
+
 /**
  * `fetch` を `intervalMs` ごとに呼び、最新の結果を返す。
  * 前回の応答を待ってから次を予約するので、処理が遅れても要求は溜まらない。
@@ -20,7 +30,7 @@ export function usePoll<T>(
     const tick = async () => {
       if (whileHidden || !document.hidden) {
         try {
-          const next = await fetch();
+          const next = await withTimeout(fetch());
           if (!stopped) setValue(next);
         } catch (error) {
           console.warn(error);
