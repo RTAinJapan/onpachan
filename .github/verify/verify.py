@@ -46,7 +46,8 @@ def wait(what, timeout=20):
     return False
 
 def launch(exe="onpachan.exe"):
-    p = subprocess.Popen([str(APP / exe)], cwd=APP); wait(lambda: hwnd()); time.sleep(4); return p
+    t = time.time(); p = subprocess.Popen([str(APP / exe)], cwd=APP)
+    shown = wait(lambda: hwnd() and u.IsWindowVisible(hwnd()), 90); print(f"window shown={shown} after {time.time() - t:.1f}s", flush=True); time.sleep(4); return p
 
 def hwnd(): return u.FindWindowW(None, "onpachan")
 def close(p):
@@ -61,6 +62,8 @@ def drag(x0, y0, x1, y1):
     mouse(x0, y0, 2); time.sleep(0.2)
     for i in range(1, 21): u.SetCursorPos(int(x0 + (x1 - x0) * i / 20), int(y0 + (y1 - y0) * i / 20)); time.sleep(0.03)
     time.sleep(0.2); u.mouse_event(4, 0, 0, 0, 0); time.sleep(0.6)
+def frame():
+    r = wintypes.RECT(); u.GetClientRect(hwnd(), ctypes.byref(r)); return rect()[3] - r.bottom
 def style(): return u.GetWindowLongW(hwnd(), -16), u.GetWindowLongW(hwnd(), -20)
 
 def tone(path, dbfs, seconds):
@@ -113,7 +116,7 @@ for d in t["devices"]: v = d["values"]; print(d["name"], "missing", v.count(None
 print("== compact"); before = rect(); print("normal", before, [hex(x & 0xffffffff) for x in style()])
 cx, cy = before[0] + before[2] * 0.6, before[1] + before[3] * 0.5
 play(True); mouse(cx, cy, 8, 16); time.sleep(1.5); a = rect(); st, ex = style(); shot("4-compact"); print("compact", a, hex(st & 0xffffffff), hex(ex & 0xffffffff))
-check("right-click enters compact: frameless, topmost", not (st & 0xC00000 == 0xC00000 and st & 0x80000 and False) and bool(ex & 8))
+check("right-click enters compact: frameless, topmost", frame() <= 2 and bool(ex & 8), f"frame height {frame()}")
 x, y, w, h = a
 drag(x + w - 3, y + h - 3, x + w - 500, y + h - 300); b = rect(); check("compact can be resized by its corner", abs(b[2] - (w - 497)) < 25 and abs(b[3] - (h - 297)) < 25, f"{a} -> {b}")
 drag(b[0] + 120, b[1] + 40, b[0] + 320, b[1] + 160); c = rect(); check("compact can be moved by dragging inside", abs(c[0] - b[0] - 200) < 25 and abs(c[1] - b[1] - 120) < 25, f"{b} -> {c}"); shot("5-compact-resized")
