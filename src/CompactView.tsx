@@ -1,6 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type MouseEvent, useEffect, useState } from "react";
-import type { Chart, Config, Live, MonitoredDevice } from "./backend";
+import { type Chart, type Config, type Live, type MonitoredDevice, displayName } from "./backend";
 import { IconButton } from "./controls";
 import { LoudnessChart, formatLevel } from "./LoudnessChart";
 import { Unavailable } from "./Readout";
@@ -66,7 +66,7 @@ function Label({ device, live, metric }: { device: MonitoredDevice; live: Live |
   return (
     <span className="label">
       <span className="line-key" style={{ background: `var(--device-${device.color})` }} />
-      <span className="name">{device.name}</span>
+      <span className="name">{displayName(device)}</span>
       {live?.status.state === "unavailable" ? (
         <Unavailable status={live.status} />
       ) : (

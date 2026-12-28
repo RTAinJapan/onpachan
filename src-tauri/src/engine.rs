@@ -143,6 +143,7 @@ impl Engine {
             devices.push(DeviceConfig {
                 id: device.id,
                 name: device.name,
+                label: String::new(),
                 kind: device.kind,
                 role: Role::default(),
                 color,
@@ -164,6 +165,14 @@ impl Engine {
         self.update(|config| {
             if let Some(device) = config.devices.iter_mut().find(|d| d.id == id) {
                 device.role = role;
+            }
+        });
+    }
+
+    pub fn set_label(&self, id: &str, label: &str) {
+        self.update(|config| {
+            if let Some(device) = config.devices.iter_mut().find(|d| d.id == id) {
+                device.label = label.trim().into();
             }
         });
     }

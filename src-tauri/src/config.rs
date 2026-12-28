@@ -60,12 +60,31 @@ pub enum Role {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct DeviceConfig {
     pub id: String,
+    /// OS でのデバイス名。
     pub name: String,
+    /// ユーザーが付けた名前。付けていなければ空。
+    #[serde(default)]
+    pub label: String,
     pub kind: DeviceKind,
     #[serde(default)]
     pub role: Role,
     /// 配色の番号 (0 始まり)。デバイスを増減しても他のデバイスの色が変わらないように保存する。
     pub color: usize,
+}
+
+impl DeviceConfig {
+    pub fn display_name(&self) -> &str {
+        if self.label.is_empty() {
+            &self.name
+        } else {
+            &self.label
+        }
+    }
+
+    /// `key` がこのデバイスの ID か、付けた名前か、OS でのデバイス名か。
+    pub fn is_called(&self, key: &str) -> bool {
+        self.id == key || self.display_name() == key || self.name == key
+    }
 }
 
 /// 位置は枠を含む左上、大きさは枠を除いた内側。どちらも物理ピクセル。
@@ -216,6 +235,21 @@ mod tests {
         config.compact = true;
         save(&path, &config).unwrap();
         assert_eq!(load(&path).0, config);
+    }
+
+    #[test]
+    fn devices_go_by_their_given_name_and_keep_the_original() {
+        let json = r#"{"id":"a","name":"CABLE Input","kind":"output","color":0}"#;
+        let mut device: DeviceConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(device.display_name(), "CABLE Input");
+        assert!(!device.is_called(""));
+
+        device.label = "実況".into();
+        assert_eq!(device.display_name(), "実況");
+        for key in ["a", "実況", "CABLE Input"] {
+            assert!(device.is_called(key), "{key}");
+        }
+        assert!(!device.is_called("ゲーム"));
     }
 
     #[test]

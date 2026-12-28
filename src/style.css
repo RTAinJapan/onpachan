@@ -393,7 +393,7 @@ main .lane:last-child .readouts {
 /* 設定 */
 
 dialog {
-  width: min(600px, calc(100vw - 32px));
+  width: min(680px, calc(100vw - 32px));
   max-height: calc(100vh - 32px);
   padding: 0;
   border: 0;
@@ -461,6 +461,34 @@ dialog::backdrop {
   width: 16px;
   height: 16px;
   margin: 0;
+}
+
+.device input[type="text"] {
+  flex: none;
+  width: 120px;
+  height: 28px;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  user-select: text;
+  cursor: text;
+}
+
+.device input[type="text"]:hover,
+.device input[type="text"]:focus {
+  border-bottom-color: var(--ink-2);
+  outline: none;
+}
+
+.device input[type="text"]:focus {
+  border-bottom-color: var(--ink);
+}
+
+.device ::placeholder {
+  color: var(--ink-2);
+  opacity: 0.6;
 }
 
 .settings .row {

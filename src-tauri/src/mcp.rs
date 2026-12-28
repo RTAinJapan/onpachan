@@ -139,7 +139,10 @@ struct Devices {
 #[derive(Serialize, JsonSchema)]
 struct Device {
     id: String,
+    /// The name the user gave it, or `os_name` if they gave none. Use it when talking to the user.
     name: String,
+    /// The device name in the operating system.
+    os_name: String,
     kind: DeviceKind,
     role: Role,
     status: Status,
@@ -253,7 +256,7 @@ struct Server {
     engine: Arc<Engine>,
 }
 
-/// `keys` (ID か表示名) に一致するデバイス。`keys` が無ければ `default` を満たすもの。
+/// `keys` (ID か名前) に一致するデバイス。`keys` が無ければ `default` を満たすもの。
 fn select(
     engine: &Engine,
     keys: Option<&[String]>,
@@ -265,21 +268,17 @@ fn select(
     };
     if let Some(unknown) = keys
         .iter()
-        .find(|key| !tracks.iter().any(|t| matches(t, key)))
+        .find(|key| !tracks.iter().any(|t| t.device.is_called(key)))
     {
-        let known: Vec<_> = tracks.iter().map(|t| t.device.name.as_str()).collect();
+        let known: Vec<_> = tracks.iter().map(|t| t.device.display_name()).collect();
         return Err(format!(
             "'{unknown}' is not monitored. Monitored devices: {known:?}"
         ));
     }
     Ok(tracks
         .into_iter()
-        .filter(|t| keys.iter().any(|key| matches(t, key)))
+        .filter(|t| keys.iter().any(|key| t.device.is_called(key)))
         .collect())
-}
-
-fn matches(track: &Track, key: &str) -> bool {
-    track.device.id == key || track.device.name == key
 }
 
 /// 同時に走らせる集計の数。24 時間分を集計すると、履歴の写しだけで 1 台あたり約 30MB 使う。
@@ -320,8 +319,9 @@ impl Server {
             });
             drop(history);
             Device {
+                name: track.device.display_name().into(),
                 id: track.device.id,
-                name: track.device.name,
+                os_name: track.device.name,
                 kind: track.device.kind,
                 role: track.device.role,
                 status,
@@ -358,8 +358,8 @@ impl Server {
                         .range(range.from, range.to);
                     let stats = stats(&points);
                     DeviceSummary {
+                        name: track.device.display_name().into(),
                         id: track.device.id,
-                        name: track.device.name,
                         role: track.device.role,
                         measured_seconds: seconds(points.iter().flatten().count()),
                         speech_seconds: round(balance::speech_seconds(&points), 1),
@@ -405,8 +405,8 @@ impl Server {
                         step,
                     );
                     DeviceTimeline {
+                        name: track.device.display_name().into(),
                         id: track.device.id,
-                        name: track.device.name,
                         values: values.into_iter().map(round1).collect(),
                     }
                 });
@@ -457,14 +457,16 @@ fn analyze_voice_balance(engine: &Engine, params: BalanceParams) -> Result<Balan
     {
         return Err(format!(
             "'{}' cannot be both voice and background.",
-            both.device.name
+            both.device.display_name()
         ));
     }
     let gains = params.gains_db.unwrap_or_default();
-    if let Some(unknown) = gains
-        .keys()
-        .find(|key| !voices.iter().chain(&backgrounds).any(|t| matches(t, key)))
-    {
+    if let Some(unknown) = gains.keys().find(|key| {
+        !voices
+            .iter()
+            .chain(&backgrounds)
+            .any(|t| t.device.is_called(key))
+    }) {
         return Err(format!(
             "gains_db: '{unknown}' is not one of the analyzed devices."
         ));
@@ -472,7 +474,7 @@ fn analyze_voice_balance(engine: &Engine, params: BalanceParams) -> Result<Balan
     let gain = |track: &Track| {
         gains
             .iter()
-            .find(|(key, _)| matches(track, key))
+            .find(|(key, _)| track.device.is_called(key))
             .map_or(0.0, |(_, gain)| *gain)
     };
 
@@ -501,7 +503,7 @@ fn analyze_voice_balance(engine: &Engine, params: BalanceParams) -> Result<Balan
         excerpts.sort_by_key(|e| e.from);
         VoiceReport {
             device_id: voice.device.id.clone(),
-            device_name: voice.device.name.clone(),
+            device_name: voice.device.display_name().into(),
             balance,
             problem_excerpts: excerpts
                 .into_iter()
@@ -516,7 +518,10 @@ fn analyze_voice_balance(engine: &Engine, params: BalanceParams) -> Result<Balan
     Ok(BalanceReport {
         range: range.into(),
         voices: voices.collect(),
-        background_devices: backgrounds.iter().map(|t| t.device.name.clone()).collect(),
+        background_devices: backgrounds
+            .iter()
+            .map(|t| t.device.display_name().into())
+            .collect(),
     })
 }
 

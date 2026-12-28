@@ -115,7 +115,7 @@ interface DeviceProps {
 
 const ROLES: Role[] = ["voice", "background", "other"];
 
-/** チェックを入れて追加したその場で、バランス分析での役割も決める。 */
+/** チェックを入れて追加したその場で、呼び名とバランス分析での役割も決める。 */
 function Device({ device, monitored, missing, full, act }: DeviceProps) {
   const t = useTranslate();
   const { id, name, kind } = device;
@@ -136,12 +136,22 @@ function Device({ device, monitored, missing, full, act }: DeviceProps) {
         {missing && <Problem icon="unplugged" detail={t("causeRemoved")} />}
       </label>
       {monitored && (
-        <Segmented
-          label={t("role")}
-          value={monitored.role}
-          options={ROLES.map((role) => ({ value: role, content: t(role), title: t(`${role}Hint`) }))}
-          onChange={(role) => void act(backend.setRole(id, role))}
-        />
+        <>
+          <input
+            type="text"
+            aria-label={t("label")}
+            title={t("labelHint")}
+            placeholder={t("label")}
+            defaultValue={monitored.label}
+            onChange={(e) => void act(backend.setLabel(id, e.target.value))}
+          />
+          <Segmented
+            label={t("role")}
+            value={monitored.role}
+            options={ROLES.map((role) => ({ value: role, content: t(role), title: t(`${role}Hint`) }))}
+            onChange={(role) => void act(backend.setRole(id, role))}
+          />
+        </>
       )}
     </div>
   );

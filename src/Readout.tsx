@@ -1,4 +1,4 @@
-import type { Live, Metric, MonitoredDevice, Stats, Status } from "./backend";
+import { type Live, type Metric, type MonitoredDevice, type Stats, type Status, displayName } from "./backend";
 import { Problem } from "./controls";
 import { formatLevel } from "./LoudnessChart";
 import { type Key, useTranslate } from "./i18n";
@@ -24,7 +24,7 @@ export function Readout({ device, live, stats, metric }: Props) {
     <section className="readout">
       <h2 title={device.name}>
         <span className="line-key" style={{ background: `var(--device-${device.color})` }} />
-        <span>{device.name}</span>
+        <span>{displayName(device)}</span>
       </h2>
       <p className="level">
         {live?.status.state === "unavailable" ? (

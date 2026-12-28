@@ -24,6 +24,8 @@ const ja = {
   output: "再生デバイス",
   input: "録音デバイス",
 
+  label: "名前",
+  labelHint: "画面とMCPで使う名前。空ならデバイス名のまま",
   role: "バランス分析での役割",
   voice: "声",
   voiceHint: "背景音に埋もれていないかを調べる",
@@ -68,6 +70,8 @@ const en: Record<keyof typeof ja, string> = {
   output: "Playback devices",
   input: "Recording devices",
 
+  label: "Name",
+  labelHint: "Used on screen and over MCP. Leave empty to use the device name",
   role: "Role in the balance analysis",
   voice: "Voice",
   voiceHint: "Checked for being buried by the background",

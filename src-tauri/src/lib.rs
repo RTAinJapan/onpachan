@@ -120,6 +120,11 @@ fn set_role(engine: EngineState, id: &str, role: Role) {
 }
 
 #[tauri::command]
+fn set_label(engine: EngineState, id: &str, label: &str) {
+    engine.set_label(id, label);
+}
+
+#[tauri::command]
 fn set_view(engine: EngineState, view: ViewSettings) {
     engine.set_view(view);
 }
@@ -163,6 +168,7 @@ pub fn run() {
             add_device,
             remove_device,
             set_role,
+            set_label,
             set_view,
             set_mcp_port,
             set_compact,

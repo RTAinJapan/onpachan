@@ -13,10 +13,14 @@ export interface DeviceInfo {
 }
 
 export interface MonitoredDevice extends DeviceInfo {
+  /** ユーザーが付けた名前。付けていなければ空。 */
+  label: string;
   role: Role;
   /** 配色の番号 (0 始まり)。 */
   color: number;
 }
+
+export const displayName = (device: MonitoredDevice) => device.label || device.name;
 
 export interface ViewSettings {
   language: Language;
@@ -72,6 +76,7 @@ export const backend = {
   addDevice: (device: DeviceInfo) => invoke<void>("add_device", { device }),
   removeDevice: (id: string) => invoke<void>("remove_device", { id }),
   setRole: (id: string, role: Role) => invoke<void>("set_role", { id, role }),
+  setLabel: (id: string, label: string) => invoke<void>("set_label", { id, label }),
   setView: (view: ViewSettings) => invoke<void>("set_view", { view }),
   setMcpPort: (port: number) => invoke<void>("set_mcp_port", { port }),
   setCompact: (compact: boolean) => invoke<void>("set_compact", { compact }),
