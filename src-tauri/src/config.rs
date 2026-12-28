@@ -36,6 +36,16 @@ impl Language {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    Light,
+    Dark,
+    /// OS の設定に合わせる。
+    #[default]
+    Device,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Layout {
@@ -102,6 +112,7 @@ pub struct Bounds {
 #[serde(default)]
 pub struct Config {
     pub language: Language,
+    pub theme: Theme,
     /// グラフの表示期間 (秒)。
     pub range_seconds: u32,
     pub metric: Metric,
@@ -117,6 +128,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             language: Language::from_os(),
+            theme: Theme::default(),
             range_seconds: 300,
             metric: Metric::ShortTerm,
             layout: Layout::Split,
@@ -235,12 +247,14 @@ mod tests {
             serde_json::to_value(config.language).unwrap()
         );
         assert_eq!(file["range_seconds"], 300);
+        assert_eq!(file["theme"], "device");
 
         config.language = if config.language == Language::Ja {
             Language::En
         } else {
             Language::Ja
         };
+        config.theme = Theme::Dark;
         config.compact = true;
         save(&path, &config).unwrap();
         assert_eq!(load(&path).0, config);

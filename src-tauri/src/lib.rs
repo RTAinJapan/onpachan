@@ -14,7 +14,7 @@ use std::{
 };
 
 use audio::DeviceInfo;
-use config::{Config, Role};
+use config::{Config, Role, Theme};
 use engine::{Chart, Engine, Live, ViewSettings};
 use mcp::McpServer;
 use serde::Serialize;
@@ -130,6 +130,12 @@ fn set_view(engine: EngineState, view: ViewSettings) {
 }
 
 #[tauri::command]
+fn set_theme(engine: EngineState, window: WebviewWindow, theme: Theme) -> Result<(), String> {
+    engine.update(|config| config.theme = theme);
+    window::apply_theme(&window, theme).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn set_mcp_port(
     engine: EngineState<'_>,
     mcp: State<'_, McpServer>,
@@ -170,6 +176,7 @@ pub fn run() {
             set_role,
             set_label,
             set_view,
+            set_theme,
             set_mcp_port,
             set_compact,
             live,
@@ -194,6 +201,7 @@ pub fn run() {
                 .get_webview_window("main")
                 .expect("tauri.conf.json で定義している");
             window::apply(&window, &config)?;
+            window::apply_theme(&window, config.theme)?;
             window.show()?;
             thread::spawn(move || keep_alive(&window));
             Ok(())

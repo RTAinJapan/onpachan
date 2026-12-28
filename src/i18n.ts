@@ -36,6 +36,11 @@ const ja = {
   otherHint: "音量だけを測る",
 
   language: "言語",
+  theme: "テーマ",
+  light: "ライト",
+  dark: "ダーク",
+  device: "デバイス",
+  deviceHint: "OSの設定に合わせる",
   port: "ポート",
   copy: "コピー",
 
@@ -83,6 +88,11 @@ const en: Record<keyof typeof ja, string> = {
   otherHint: "Only measured",
 
   language: "Language",
+  theme: "Theme",
+  light: "Light",
+  dark: "Dark",
+  device: "Device",
+  deviceHint: "Follow the OS setting",
   port: "Port",
   copy: "Copy",
 

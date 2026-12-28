@@ -2,7 +2,7 @@
 
 use tauri::{LogicalSize, Monitor, PhysicalPosition, PhysicalSize, Runtime, WebviewWindow};
 
-use crate::config::{Bounds, Config};
+use crate::config::{Bounds, Config, Theme};
 
 const NORMAL_MIN: LogicalSize<f64> = LogicalSize::new(720.0, 420.0);
 const COMPACT_MIN: LogicalSize<f64> = LogicalSize::new(200.0, 100.0);
@@ -55,6 +55,15 @@ pub fn apply<R: Runtime>(window: &WebviewWindow<R>, config: &Config) -> tauri::R
         window.set_position(PhysicalPosition::new(bounds.x, bounds.y))?;
     }
     Ok(())
+}
+
+/// 枠と中身の両方を `theme` の配色にする。
+pub fn apply_theme<R: Runtime>(window: &WebviewWindow<R>, theme: Theme) -> tauri::Result<()> {
+    window.set_theme(match theme {
+        Theme::Light => Some(tauri::Theme::Light),
+        Theme::Dark => Some(tauri::Theme::Dark),
+        Theme::Device => None,
+    })
 }
 
 /// つかんで動かせる程度に画面内に残っているか。モニターを外した後に画面外で開くのを防ぐ。

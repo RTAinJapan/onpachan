@@ -55,6 +55,19 @@ export function Settings({ state, onLanguageChange, act, onClose }: Props) {
             onChange={onLanguageChange}
           />
         </section>
+        <section className="row">
+          <h2>{t("theme")}</h2>
+          <Segmented
+            label={t("theme")}
+            value={config.theme}
+            options={[
+              { value: "light", content: t("light") },
+              { value: "dark", content: t("dark") },
+              { value: "device", content: t("device"), title: t("deviceHint") },
+            ]}
+            onChange={(theme) => void act(backend.setTheme(theme))}
+          />
+        </section>
         <Mcp
           key={config.mcp_port}
           port={config.mcp_port}

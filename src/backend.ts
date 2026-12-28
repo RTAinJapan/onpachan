@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type Language = "ja" | "en";
+/** `device` は OS の設定に合わせる。 */
+export type Theme = "light" | "dark" | "device";
 export type Metric = "momentary" | "short_term";
 export type Layout = "split" | "overlay";
 export type Role = "voice" | "background" | "other";
@@ -41,6 +43,7 @@ export interface ViewSettings {
 }
 
 export interface Config extends ViewSettings {
+  theme: Theme;
   compact: boolean;
   mcp_port: number;
   devices: MonitoredDevice[];
@@ -89,6 +92,7 @@ export const backend = {
   setRole: (id: string, role: Role) => invoke<void>("set_role", { id, role }),
   setLabel: (id: string, label: string) => invoke<void>("set_label", { id, label }),
   setView: (view: ViewSettings) => invoke<void>("set_view", { view }),
+  setTheme: (theme: Theme) => invoke<void>("set_theme", { theme }),
   setMcpPort: (port: number) => invoke<void>("set_mcp_port", { port }),
   setCompact: (compact: boolean) => invoke<void>("set_compact", { compact }),
   live: () => invoke<Live[]>("live"),
