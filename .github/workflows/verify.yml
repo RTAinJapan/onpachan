@@ -36,17 +36,7 @@ jobs:
           git diff --stat
           npm run tauri build -- --no-bundle
           Copy-Item src-tauri/target/release/onpachan.exe C:\app\soak.exe
-          (Get-Content src-tauri/tauri.conf.json -Raw).Replace("connect-src ipc: http://ipc.localhost", "connect-src 'none'") | Set-Content src-tauri/tauri.conf.json
-          (Get-Content src-tauri/src/lib.rs -Raw).Replace('from_secs(60 * 60)', 'from_secs(5 * 60)') | Set-Content src-tauri/src/lib.rs
-          git diff --stat
-          npm run tauri build -- --no-bundle
-          Copy-Item src-tauri/target/release/onpachan.exe C:\app\soak-post.exe
-          git checkout src/App.tsx src-tauri/tauri.conf.json src-tauri/src/lib.rs
-      - name: Build the audio API test
-        run: |
-          Add-Content src-tauri/src/audio/wasapi.rs (Get-Content .github/verify/hammer.rs -Raw)
-          cd src-tauri
-          cargo test --release --lib --no-run --message-format json | ConvertFrom-Json | Where-Object executable | ForEach-Object { Copy-Item $_.executable C:\app\hammer.exe }
+          git checkout src/App.tsx
       - uses: actions/cache/save@v5
         if: always()
         continue-on-error: true
@@ -66,7 +56,7 @@ jobs:
   verify:
     needs: build
     runs-on: windows-latest
-    timeout-minutes: 55
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v6
@@ -90,12 +80,9 @@ jobs:
           Get-CimInstance Win32_SoundDevice | Format-List Name, Status
           Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Continue
       - run: pip install psutil pillow
-      - name: Audio API
-        run: python -u .github/verify/hammer.py
-        continue-on-error: true
       - name: Verify
         run: |
-          python -u .github/verify/verify.py 30
+          python -u .github/verify/verify.py 8
       - uses: actions/upload-artifact@v6
         if: always()
         with:

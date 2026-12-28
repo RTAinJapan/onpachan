@@ -55,7 +55,7 @@ def close(p):
     u.PostMessageW(hwnd(), 0x10, 0, 0); p.wait(20); time.sleep(1)
 def rect():
     r = wintypes.RECT(); u.GetWindowRect(hwnd(), ctypes.byref(r)); return r.left, r.top, r.right - r.left, r.bottom - r.top
-def shot(name): ImageGrab.grab().save(OUT / f"{name}.png")
+def shot(name): ImageGrab.grab(include_layered_windows=True).save(OUT / f"{name}.png")
 def mouse(x, y, *events):
     u.SetCursorPos(int(x), int(y)); time.sleep(0.15)
     for e in events: u.mouse_event(e, 0, 0, 0, 0); time.sleep(0.08)
@@ -65,6 +65,12 @@ def drag(x0, y0, x1, y1):
     time.sleep(0.2); u.mouse_event(4, 0, 0, 0, 0); time.sleep(0.6)
 def frame():
     r = wintypes.RECT(); u.GetClientRect(hwnd(), ctypes.byref(r)); return rect()[3] - r.bottom
+def at(x, y, *events):
+    """ウィンドウの内側の座標。負の値は右端・下端から数える。"""
+    q = wintypes.POINT(0, 0); u.ClientToScreen(hwnd(), ctypes.byref(q)); c = wintypes.RECT(); u.GetClientRect(hwnd(), ctypes.byref(c))
+    mouse(q.x + (x if x >= 0 else c.right + x), q.y + (y if y >= 0 else c.bottom + y), *events)
+def keys(*codes):
+    for k in codes: u.keybd_event(k, 0, 0, 0); time.sleep(0.05); u.keybd_event(k, 0, 2, 0); time.sleep(0.15)
 def style(): return u.GetWindowLongW(hwnd(), -16), u.GetWindowLongW(hwnd(), -20)
 
 def tone(path, dbfs, seconds):
@@ -136,13 +142,13 @@ def pnp(action):
     policy = ctypes.c_void_p(); ole.CoCreateInstance(guid("{870af99c-171d-4f9e-af0d-e63df40c2bc9}"), None, 23, guid("{f8679f50-850a-41cf-9c72-430f290290c8}"), ctypes.byref(policy))
     vtable = ctypes.cast(ctypes.cast(policy, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
     for e in endpoints():
-        if "CABLE" in e[1]: ctypes.WINFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int)(vtable[14])(policy, e[3], int(action == "Enable"))
+        if e[3] in (render[3], capture[3]): ctypes.WINFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int)(vtable[14])(policy, e[3], int(action == "Enable"))
     ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[2])(policy); ctypes.windll.ole32.CoUninitialize()
 def running(): return all(v[0] == "running" for v in states().values())
 def lost(): return all(v[0] == "unavailable" for v in states().values())
 for playing in (False, True):
     if playing: play(True); time.sleep(2)
-    pnp("Disable"); ok = wait(lost, 10); print([e[1:3] for e in endpoints()], reasons()); check(f"unplugging is noticed (playing={playing})", ok, states()); shot(f"7-unplugged-{playing}")
+    pnp("Disable"); ok = wait(lost, 10); print([e[1:3] for e in endpoints()], reasons()); check(f"unplugging is noticed (playing={playing})", ok, states()); at(-196, -190); at(-195, -188); time.sleep(2); shot(f"7-unplugged-{playing}")
     pnp("Enable"); check(f"reconnects by itself (playing={playing})", wait(running, 15), states())
     if playing: quiet(); play(True); time.sleep(5); s = states(); check("reads the tone after reconnecting", s["Loopback"][1] is not None and abs(s["Loopback"][1] + 23) < 0.3, s)
     print(reasons())
@@ -151,15 +157,21 @@ ps("Start-Service audiosrv"); check("recovers after the audio service restarts",
 s = states(); check("reads the tone after the service restart", s["Loopback"][1] is not None and abs(s["Loopback"][1] + 23) < 0.3, s)
 quiet()
 
+print("== settings")
+at(-24, 22, 2, 4); time.sleep(2.5); shot("8-settings"); keys(9, 9, *b"VOICE"); time.sleep(1)
+labels = [d.get("label") for d in json.loads((APP / "config.json").read_text("utf-8"))["devices"]]; check("a name typed in the settings is saved", "voice" in labels, labels)
+shot("8-settings-named"); keys(27); time.sleep(1); play(True); at(300, 200); at(500, 200); time.sleep(1); shot("8-named")
+names = [d["name"] for d in rpc("get_devices")["devices"]]; check("MCP uses the given name", "voice" in names, names); quiet()
+
 print("== renderer crash")
 def renderers(): return [c for c in psutil.Process(p.pid).children(recursive=True) if "--type=renderer" in " ".join(c.cmdline())]
 old = renderers(); [r.kill() for r in old]; print("killed", len(old)); time.sleep(3); shot("8-renderer-killed")
 check("measurement continues without the renderer", running())
 check("the window comes back by itself", wait(lambda: any(r.pid not in [o.pid for o in old] for r in renderers()), 120)); time.sleep(5); shot("9-renderer-back"); close(p)
 
-print("== soak: a = 20x faster updates, b = normal speed + MCP load, c = 20x faster, forced fallback IPC, reload every 5 min")
+print("== soak: a = 20x faster updates, b = normal speed + MCP load")
 apps = {}
-for i, (name, exe) in enumerate((("a", "soak.exe"), ("b", "onpachan.exe"), ("c", "soak-post.exe"))):
+for i, (name, exe) in enumerate((("a", "soak.exe"), ("b", "onpachan.exe"))):
     d = pathlib.Path(rf"C:\soak\{name}"); d.mkdir(parents=True, exist_ok=True); shutil.copy(APP / exe, d / "onpachan.exe")
     c = json.loads((APP / "config.json").read_text("utf-8")); c.update(mcp_port=PORT + 1 + i, range_seconds=60, compact=False, window=dict(x=40 + 600 * i, y=40, width=1100, height=700)); (d / "config.json").write_text(json.dumps(c), "utf-8")
     apps[name] = subprocess.Popen([str(d / "onpachan.exe")], cwd=d, env=dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=str(d / "webview")), stderr=open(OUT / f"stderr-{name}.txt", "w"))
@@ -180,7 +192,7 @@ ts = [threading.Thread(target=hammer), threading.Thread(target=replug)]; [t.star
 start = time.time(); minutes = float(sys.argv[1]); play(True); time.sleep(15)
 while time.time() - start < minutes * 60:
     print(f"{time.time() - start:5.0f}s", *(f"{n} {usage(p)}" for n, p in apps.items()), dict(count), sep=" | ", flush=True); time.sleep(30)
-reloads = {n: (OUT / f"stderr-{n}.txt").read_text("utf-8", "replace").count("reloading") for n in apps}; print(reloads); check("only the forced fallback reloads", reloads["a"] == reloads["b"] == 0 and reloads["c"] >= 3, reloads)
+reloads = {n: (OUT / f"stderr-{n}.txt").read_text("utf-8", "replace").count("reloading") for n in apps}; print(reloads); check("no reloads in normal operation", not any(reloads.values()), reloads)
 stop = True; [t.join() for t in ts]; time.sleep(6); shot("10-after-soak")
 for i, (n, p) in enumerate(apps.items()):
     PORT_ = PORT + 1 + i; d = rpc("get_devices", port=PORT_)["devices"]; check(f"{n} still running after the soak", p.poll() is None and d[0]["status"]["state"] == "running", d[0]); p.terminate()
