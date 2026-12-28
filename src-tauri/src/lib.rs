@@ -38,11 +38,15 @@ struct LastSeen(Mutex<Instant>);
 /// ウィンドウが隠れている間は、画面側のタイマーが 1 分に 1 回まで間引かれる。
 const UI_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// 描画プロセスが落ちると、計測は続いていても画面は死んだままになるので、読み込み直す。
-fn reload_dead_ui(window: &WebviewWindow) {
+/// つけっぱなしでも止まったままにならないよう、定期的に見回って立て直す。
+fn keep_alive(window: &WebviewWindow) {
+    let engine = window.state::<Arc<Engine>>();
     let last_seen = window.state::<LastSeen>();
     loop {
         thread::sleep(Duration::from_secs(10));
+        // ほかのアプリがポートを使っていて待ち受けられなかった場合は、空いたら始める。
+        tauri::async_runtime::block_on(window.state::<McpServer>().listen(&engine));
+        // 描画プロセスが落ちると、計測は続いていても画面は死んだままになる。
         let mut last_seen = last_seen.0.lock().unwrap();
         if last_seen.elapsed() > UI_TIMEOUT {
             *last_seen = Instant::now();
@@ -96,7 +100,7 @@ async fn set_mcp_port(
     port: u16,
 ) -> Result<(), ()> {
     engine.update(|config| config.mcp_port = port);
-    mcp.listen(engine.inner().clone(), port).await;
+    mcp.listen(engine.inner()).await;
     Ok(())
 }
 
@@ -143,10 +147,7 @@ pub fn run() {
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                handle
-                    .state::<McpServer>()
-                    .listen(engine, config.mcp_port)
-                    .await;
+                handle.state::<McpServer>().listen(&engine).await;
             });
 
             let window = app
@@ -154,7 +155,7 @@ pub fn run() {
                 .expect("tauri.conf.json で定義している");
             window::apply(&window, &config)?;
             window.show()?;
-            thread::spawn(move || reload_dead_ui(&window));
+            thread::spawn(move || keep_alive(&window));
             Ok(())
         })
         .on_window_event(|window, event| {

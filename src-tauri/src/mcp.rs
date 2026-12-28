@@ -530,11 +530,14 @@ impl ServerHandler for Server {
 }
 
 /// 待ち受け中のサーバー。破棄すると停止する。
-struct Listening(CancellationToken);
+struct Listening {
+    port: u16,
+    stop: CancellationToken,
+}
 
 impl Drop for Listening {
     fn drop(&mut self) {
-        self.0.cancel();
+        self.stop.cancel();
     }
 }
 
@@ -550,11 +553,15 @@ impl McpServer {
         self.error.lock().unwrap().clone()
     }
 
-    /// `port` で待ち受けを始める。すでに動いていれば止めてから始める。
-    pub async fn listen(&self, engine: Arc<Engine>, port: u16) {
+    /// 設定されたポートで待ち受けている状態にする。すでにそうなっていれば何もしない。
+    pub async fn listen(&self, engine: &Arc<Engine>) {
         let mut listening = self.listening.lock().await;
+        let port = engine.config().0.mcp_port;
+        if listening.as_ref().is_some_and(|l| l.port == port) {
+            return;
+        }
         *listening = None;
-        let result = serve(engine, port).await;
+        let result = serve(engine.clone(), port).await;
         *self.error.lock().unwrap() = result.as_ref().err().map(|e| e.to_string());
         *listening = result.ok();
     }
@@ -612,5 +619,5 @@ async fn serve(engine: Arc<Engine>, port: u16) -> io::Result<Listening> {
             eprintln!("MCP server stopped: {error}");
         }
     });
-    Ok(Listening(token))
+    Ok(Listening { port, stop: token })
 }

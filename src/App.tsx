@@ -11,7 +11,7 @@ const RANGES = [30, 60, 300, 600, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 24 
 
 /** グラフの 1 点が進む間隔に合わせる。長い期間は集計が重いので、頻繁に取り直さない。 */
 function chartInterval(rangeSeconds: number) {
-  return Math.min(Math.max((rangeSeconds * 1000) / 600, 100), 5000);
+  return Math.min(Math.max((rangeSeconds * 1000) / 600, 100), 20_000);
 }
 
 export function App() {
