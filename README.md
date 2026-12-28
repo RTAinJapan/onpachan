@@ -95,8 +95,8 @@ claude mcp add --transport http onpachan http://127.0.0.1:47108/mcp
 
 Actionsの `Release` で、次のどちらかをするとタグとGitHub Releaseができ、上の2つのexeが別々に添付されます。
 
-- 「Run workflow」で、ブランチとバージョン(semver。例: `1.0.0`、プレリリースは `1.1.0-rc.1`)を入力する。
-  ビルドとテストが通ると、そのブランチの最新コミットに `v1.0.0` タグが付きます。
+- 「Run workflow」で、バージョン(semver。例: `1.0.0`、プレリリースは `1.1.0-rc.1`)を入力する。
+  ビルドとテストが通ると、mainの最新コミットに `v1.0.0` タグが付きます。
 - タグをpushする。`git tag v1.0.0 && git push origin v1.0.0`
 
 バージョンはビルド時に反映するので、`package.json` を書き換えておく必要はありません。

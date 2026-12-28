@@ -3,9 +3,12 @@ name: Release
 # 次のどちらかで起動し、GitHub Releaseを作成する。
 #
 # 1. ActionsのGUIから「Run workflow」でversion (例: 1.0.0) を入力
-#    → ビルドとテストが通ったら、選択したブランチの最新コミットにv1.0.0タグを作成してリリース
+#    → ビルドとテストが通ったら、mainの最新コミットにv1.0.0タグを作成してリリース
 # 2. ローカルからタグをpush
 #    git tag v1.0.0 && git push origin v1.0.0
+#
+# main以外のブランチからは、.github/workflowsの中身がmainと違うとリリースを作れない。
+# (GitHubの制限。最後のgh release createが403になる)
 #
 # Releaseに添付するもの (zipにはまとめない):
 # - onpachan-vX.Y.Z.exe       … 単体で起動する版
@@ -69,7 +72,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@v7
         with:
           name: onpachan
       - name: Create GitHub Release
