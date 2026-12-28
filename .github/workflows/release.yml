@@ -18,6 +18,7 @@ on:
         required: true
         type: string
   push:
+    branches: [claude/loving-cannon-ehg4o6]
     tags:
       - "v*.*.*"
 
@@ -37,7 +38,7 @@ jobs:
       - name: Resolve and validate version
         id: version
         env:
-          RAW: ${{ inputs.version || github.ref_name }}
+          RAW: ${{ inputs.version || '1.2.3-rc.1' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           # 先頭のvは有無どちらでも受け付ける
@@ -84,4 +85,14 @@ jobs:
           if [[ "$TAG" == *-* ]]; then FLAGS+=(--prerelease); fi
           # タグが無い場合 (GUI実行時) は、このワークフローを実行したコミットに作成される
           gh release create "$TAG" "onpachan-$TAG.exe" "onpachan-$TAG-setup.exe" \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" "${FLAGS[@]}"
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" "${FLAGS[@]}" --draft
+      - name: Inspect and delete the draft (temporary)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view v1.2.3-rc.1 --json name,tagName,isDraft,isPrerelease,targetCommitish,assets --jq '{name,tagName,isDraft,isPrerelease,targetCommitish,assets:[.assets[]|{name,size,contentType}]}'
+          mkdir dl; for f in onpachan-v1.2.3-rc.1.exe onpachan-v1.2.3-rc.1-setup.exe; do gh release download v1.2.3-rc.1 -p "$f" -D dl; done; file dl/*; cmp dl/onpachan-v1.2.3-rc.1.exe onpachan-v1.2.3-rc.1.exe && echo same
+          gh release delete v1.2.3-rc.1 --yes
+          echo "releases left: $(gh api repos/$GH_REPO/releases --jq length)  tags: $(gh api repos/$GH_REPO/tags --jq length)"
