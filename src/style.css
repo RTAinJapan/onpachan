@@ -1,0 +1,582 @@
+/* 色はデバイスの識別と異常の表示にだけ使い、それ以外の UI は無彩色にする。 */
+:root {
+  color-scheme: light dark;
+  --plane: light-dark(#e9ecf1, #13161e);
+  --surface: light-dark(#ffffff, #1c212c);
+  --control: light-dark(#f4f6f9, #272d3a);
+  --line: light-dark(#cfd5de, #353c4b);
+  --grid: light-dark(#e6e9ee, #2b313e);
+  --ink: light-dark(#181c25, #edf0f5);
+  --ink-2: light-dark(#596273, #9ba5b7);
+  --problem: light-dark(#b3261e, #ff9a8f);
+
+  font: 13px/1.5 "M PLUS 1 Variable", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--plane);
+}
+
+/* 隣り合う色が色覚によらず見分けられる順に並べてある。順番を変えないこと。 */
+:root {
+  --device-0: #257de0;
+  --device-1: #f47230;
+  --device-2: #00b894;
+  --device-3: #f2a600;
+  --device-4: #ee7fac;
+  --device-5: #008a17;
+  --device-6: #6a4ce2;
+  --device-7: #ec4647;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --device-0: #338ced;
+    --device-1: #e76624;
+    --device-2: #00a888;
+    --device-3: #d28e05;
+    --device-4: #e24d8b;
+    --device-5: #0aac23;
+    --device-6: #9887ef;
+    --device-7: #eb6263;
+  }
+}
+
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body,
+h1,
+h2,
+p,
+dl,
+dd,
+fieldset {
+  margin: 0;
+}
+
+body {
+  user-select: none;
+  cursor: default;
+}
+
+button,
+select,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button,
+select,
+input[type="number"] {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--control);
+}
+
+select {
+  appearance: none;
+  padding-right: 26px;
+  background-repeat: no-repeat;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' fill='none' stroke='%237b8699' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E");
+  background-size: 10px 6px;
+  background-position: right 10px center;
+}
+
+button:hover:enabled,
+select:hover {
+  border-color: var(--ink-2);
+}
+
+button:disabled {
+  color: var(--ink-2);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+small {
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.muted {
+  color: var(--ink-2);
+}
+
+.problem {
+  color: var(--problem);
+}
+
+.line-key {
+  flex: none;
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+/* 通常表示 */
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.toolbar > label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.segmented {
+  display: flex;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--control);
+}
+
+.segmented label {
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  border-radius: 5px;
+  color: var(--ink-2);
+}
+
+.segmented label:has(:checked) {
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.segmented label:has(:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.segmented input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.banner {
+  padding: 0 12px 10px;
+}
+
+.empty {
+  margin: auto;
+  max-width: 34em;
+  padding: 24px;
+  text-align: center;
+}
+
+.empty h1 {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.empty p {
+  margin: 8px 0 20px;
+  color: var(--ink-2);
+}
+
+main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 268px 1fr;
+  overflow-y: auto;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+
+.headers,
+.charts {
+  display: flex;
+  flex-direction: column;
+}
+
+/* デバイスごと表示では、見出しとグラフの段の高さを左右で揃える。最後の段だけ時刻の目盛り分高い。 */
+.split .device,
+.split .chart {
+  flex: 1 0 138px;
+}
+
+.split .device:last-child,
+.split .chart:last-child {
+  flex-basis: 164px;
+}
+
+.device + .device,
+.split .chart + .chart {
+  border-top: 1px solid var(--line);
+}
+
+.device {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px 8px 10px;
+  border-left: 6px solid;
+}
+
+.device h2 {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.device .now {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+}
+
+.device .level {
+  font-size: 26px;
+  font-weight: 500;
+  line-height: 36px;
+  white-space: nowrap;
+}
+
+.device .level.muted {
+  font-size: 13px;
+}
+
+.device .problem {
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.device select {
+  flex: none;
+  height: 26px;
+  padding-left: 8px;
+}
+
+.device dl {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 0 4px;
+  font-size: 11px;
+}
+
+.device dl div {
+  display: contents;
+}
+
+.device dt,
+.device dl small {
+  color: var(--ink-2);
+  font-size: inherit;
+}
+
+.device dd {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.charts {
+  min-width: 0;
+  border-left: 1px solid var(--line);
+}
+
+.chart {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.plot {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.u-cursor-x {
+  border-right: 1px solid var(--ink-2) !important;
+}
+
+.meters {
+  display: flex;
+  gap: 2px;
+  padding: 0 12px 0 4px;
+}
+
+.meter {
+  display: flex;
+  align-items: end;
+  width: 8px;
+  background: var(--grid);
+}
+
+.meter div {
+  width: 100%;
+}
+
+.tooltip {
+  position: absolute;
+  top: 12px;
+  z-index: 1;
+  display: grid;
+  gap: 2px;
+  max-width: 320px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  pointer-events: none;
+}
+
+.tooltip time {
+  color: var(--ink-2);
+}
+
+.tooltip div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tooltip strong {
+  flex: none;
+  min-width: 74px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tooltip div > span:last-child {
+  overflow: hidden;
+  color: var(--ink-2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ダイアログ */
+
+dialog {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: inherit;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.dialog {
+  display: grid;
+  gap: 16px;
+  padding: 16px 20px 20px;
+}
+
+.dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dialog h1 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.dialog fieldset {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+.dialog legend {
+  padding: 0 0 4px;
+  color: var(--ink-2);
+}
+
+.dialog fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  border-top: 1px solid var(--grid);
+}
+
+.dialog fieldset label span:first-of-type {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.dialog input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+.dialog form,
+.dialog form label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dialog input[type="number"] {
+  width: 90px;
+}
+
+.copyable {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 8px;
+  align-items: center;
+}
+
+.copyable span {
+  grid-column: 1 / -1;
+  color: var(--ink-2);
+}
+
+.copyable code {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--control);
+  overflow-wrap: anywhere;
+  user-select: text;
+  cursor: text;
+}
+
+/* コンパクト表示 */
+
+.compact {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 2px 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.compact > p {
+  margin: auto;
+}
+
+.compact .lane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 最後の段だけ時刻の目盛り分高くして、目盛りの間隔を揃える。 */
+.compact:not(.dense) .lane:last-of-type {
+  flex-basis: 26px;
+}
+
+.compact .labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  padding: 6px 12px 0;
+  line-height: 26px;
+}
+
+.compact.dense .labels {
+  gap: 0 14px;
+  padding: 2px 8px 0;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.compact .label {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.compact .name {
+  overflow: hidden;
+  color: var(--ink-2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.compact .label strong {
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.compact.dense .label strong {
+  font-size: 14px;
+}
+
+.dense .meters {
+  padding-right: 8px;
+}
+
+.dense .meter {
+  width: 5px;
+}
+
+.exit {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: none;
+  width: 24px;
+  height: 24px;
+  padding: 3px;
+}
+
+.compact:hover .exit,
+.exit:focus-visible {
+  display: block;
+}
+
+.exit svg {
+  display: block;
+  width: 100%;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
