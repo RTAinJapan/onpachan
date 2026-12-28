@@ -49,13 +49,12 @@ function Monitor({ state, refresh }: { state: AppState; refresh: () => void }) {
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
-      if (target.closest("input, code")) return; // コピーや貼り付けのメニューを残す。
-      e.preventDefault();
-      if (compact) toggleCompact();
+      // 「再読み込み」などのメニューは出さない。コピーや貼り付けのメニューは残す。
+      if (!target.closest("input, code")) e.preventDefault();
     };
     addEventListener("contextmenu", onContextMenu);
     return () => removeEventListener("contextmenu", onContextMenu);
-  }, [compact]);
+  }, []);
 
   if (compact) {
     return <CompactView config={config} chart={chart} live={live} levels={levels} onExit={toggleCompact} />;

@@ -10,7 +10,7 @@ const ja = {
   split: "デバイスごと",
   overlay: "重ねる",
   compact: "コンパクト表示",
-  exitCompact: "通常表示に戻す（右クリック）",
+  exitCompact: "通常表示に戻す",
   settings: "設定",
   close: "閉じる",
 
@@ -62,7 +62,7 @@ const en: Record<keyof typeof ja, string> = {
   split: "One chart per device",
   overlay: "All in one chart",
   compact: "Compact view",
-  exitCompact: "Back to full view (right-click)",
+  exitCompact: "Back to full view",
   settings: "Settings",
   close: "Close",
 
