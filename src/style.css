@@ -135,6 +135,8 @@ option {
 }
 
 .segmented label {
+  /* 隠したラジオボタンの基準。ないと、選んだときに画面ごとスクロールする。 */
+  position: relative;
   display: grid;
   place-items: center;
   min-width: 32px;
@@ -394,9 +396,10 @@ main .lane:last-child .readouts {
 
 dialog {
   width: min(680px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
+  max-height: none;
   padding: 0;
   border: 0;
+  overflow: hidden;
   border-radius: 10px;
   background: var(--surface);
   color: inherit;
@@ -410,37 +413,55 @@ dialog::backdrop {
   background: rgb(0 0 0 / 45%);
 }
 
+/* 送るのはデバイスの一覧だけにして、ほかの設定と閉じるボタンは常に見せる。 */
 .settings {
-  position: relative;
-  display: grid;
-  gap: 20px;
-  padding: 20px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 32px);
+  padding-bottom: 14px;
+}
+
+.settings > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 6px 24px;
+}
+
+.settings h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
 }
 
 .settings h2 {
-  display: flex;
-  align-items: center;
-  gap: 6px;
   color: var(--ink-2);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 400;
 }
 
-.settings .close {
-  position: absolute;
-  top: 10px;
-  right: 12px;
-}
-
 .devices {
-  min-width: 0;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 10px;
+  padding: 0 24px 10px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--line);
 }
 
 .device {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 36px;
+  min-height: 30px;
+  padding: 2px 0;
+}
+
+.device .segmented label {
+  height: 26px;
 }
 
 .device > label {
@@ -466,7 +487,7 @@ dialog::backdrop {
 .device input[type="text"] {
   flex: none;
   width: 120px;
-  height: 28px;
+  height: 26px;
   padding: 0 2px;
   border: 0;
   border-bottom: 1px solid var(--line);
@@ -495,10 +516,8 @@ dialog::backdrop {
   display: grid;
   grid-template-columns: 80px 1fr;
   align-items: center;
-}
-
-.settings .row + .row {
-  margin-top: -8px;
+  min-height: 38px;
+  padding: 0 24px;
 }
 
 .mcp {

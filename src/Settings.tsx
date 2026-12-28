@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   type AppState,
   type DeviceInfo,
-  type DeviceKind,
   type Language,
   MAX_DEVICES,
   type MonitoredDevice,
@@ -10,7 +9,7 @@ import {
   backend,
 } from "./backend";
 import { Icon, IconButton, Problem, Segmented } from "./controls";
-import { useTranslate } from "./i18n";
+import { type Key, useTranslate } from "./i18n";
 import { usePoll } from "./usePoll";
 
 interface Props {
@@ -38,7 +37,11 @@ export function Settings({ state, onLanguageChange, act, onClose }: Props) {
       onClick={(e) => e.target === ref.current && ref.current.close()}
     >
       <div className="settings">
-        <Devices monitored={config.devices} act={act} />
+        <header>
+          <h1>{t("settings")}</h1>
+          <IconButton icon="close" label={t("close")} onClick={() => ref.current!.close()} />
+        </header>
+        <Devices monitored={config.devices} language={config.language} act={act} />
         <section className="row">
           <h2>{t("language")}</h2>
           <Segmented
@@ -57,7 +60,6 @@ export function Settings({ state, onLanguageChange, act, onClose }: Props) {
           error={state.mcp_error}
           onPortChange={(port) => void act(backend.setMcpPort(port))}
         />
-        <IconButton icon="close" label={t("close")} className="close" onClick={() => ref.current!.close()} />
       </div>
     </dialog>
   );
@@ -69,39 +71,44 @@ const listDevices = () =>
     (error) => ({ devices: [] as DeviceInfo[], error: String(error) }),
   );
 
-function Devices({ monitored, act }: { monitored: MonitoredDevice[]; act: Props["act"] }) {
+function Devices({ monitored, language, act }: { monitored: MonitoredDevice[]; language: Language; act: Props["act"] }) {
   const t = useTranslate();
+  // 開いた時点で選ばれていたものを先頭にまとめる。開いている間は、チェックを変えても行を動かさない。
+  const [first] = useState<DeviceInfo[]>(monitored);
   // 開いている間にデバイスがつながることもあるので、一覧は取り直し続ける。
   const list = usePoll(listDevices, 2000, "");
-  const full = monitored.length >= MAX_DEVICES;
-  const connected = (id: string) => list?.devices.some((d) => d.id === id);
+  const has = (devices: DeviceInfo[] | undefined, id: string) => !!devices?.some((d) => d.id === id);
 
-  const group = (kind: DeviceKind) => {
-    const missing = monitored.filter((d) => d.kind === kind && !connected(d.id));
-    const devices = [...(list?.devices.filter((d) => d.kind === kind) ?? []), ...missing];
-    if (devices.length === 0) return null;
-    return (
-      <section className="devices">
-        <h2>{t(kind)}</h2>
+  // 仮想サウンドカードは「1-2」「3-4」…と何台も並ぶので、番号の順にする。
+  const order = new Intl.Collator(language, { numeric: true });
+  const missing = monitored.filter((d) => !has(list?.devices, d.id));
+  const rest = [...(list?.devices ?? []), ...missing]
+    .filter((d) => !has(first, d.id))
+    .sort((a, b) => order.compare(a.name, b.name));
+
+  const group = (title: Key, devices: DeviceInfo[]) =>
+    devices.length > 0 && (
+      <section>
+        <h2>{t(title)}</h2>
         {devices.map((device) => (
           <Device
             key={device.id}
             device={device}
             monitored={monitored.find((d) => d.id === device.id)}
-            missing={!!list && !connected(device.id)}
-            full={full}
+            missing={!!list && !has(list.devices, device.id)}
+            full={monitored.length >= MAX_DEVICES}
             act={act}
           />
         ))}
       </section>
     );
-  };
   return (
-    <>
+    <div className="devices">
       {list?.error && <Problem icon="warning" detail={`${t("listFailed")}\n${list.error}`} />}
-      {group("output")}
-      {group("input")}
-    </>
+      {group("monitored", first)}
+      {list && group("output", rest.filter((d) => d.kind === "output"))}
+      {list && group("input", rest.filter((d) => d.kind === "input"))}
+    </div>
   );
 }
 
@@ -119,10 +126,12 @@ const ROLES: Role[] = ["voice", "background", "other"];
 function Device({ device, monitored, missing, full, act }: DeviceProps) {
   const t = useTranslate();
   const { id, name, kind } = device;
+  // Windows のデバイス名は「端子の名前 (機器の名前)」。並べて見比べるのは前半なので、後半は薄くする。
+  const [, port, unit] = name.match(/^(.+?)( \(.+\))$/) ?? [, name, ""];
   const disabled = !monitored && full;
   return (
     <div className="device">
-      <label title={disabled ? t("deviceLimit") : undefined}>
+      <label title={t(disabled ? "deviceLimit" : kind)}>
         <input
           type="checkbox"
           checked={!!monitored}
@@ -132,7 +141,10 @@ function Device({ device, monitored, missing, full, act }: DeviceProps) {
             void act(e.target.checked ? backend.addDevice({ id, name, kind }) : backend.removeDevice(id))
           }
         />
-        <span>{name}</span>
+        <span>
+          {port}
+          <span className="muted">{unit}</span>
+        </span>
         {missing && <Problem icon="unplugged" detail={t("causeRemoved")} />}
       </label>
       {monitored && (
