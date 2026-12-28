@@ -62,8 +62,13 @@ const CAUSES: [string, Key][] = [
   ["0x80070005", "causeDenied"],
 ];
 
-export function Unavailable({ status }: { status: Extract<Status, { state: "unavailable" }> }) {
-  const t = useTranslate();
-  const cause = CAUSES.find(([code]) => status.reason.includes(code));
-  return <Problem icon="unplugged" detail={cause ? t(cause[1]) : status.reason} />;
+type UnavailableStatus = Extract<Status, { state: "unavailable" }>;
+
+export function describe({ reason }: UnavailableStatus, t: (key: Key) => string) {
+  const cause = CAUSES.find(([code]) => reason.includes(code));
+  return cause ? t(cause[1]) : reason;
+}
+
+export function Unavailable({ status }: { status: UnavailableStatus }) {
+  return <Problem icon="unplugged" detail={describe(status, useTranslate())} />;
 }

@@ -1,7 +1,7 @@
 //! 監視対象のデバイス・履歴・設定をまとめて持つ、UI と MCP の共通の窓口。
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     audio::{DeviceInfo, Monitor, Shared, Status, now_hop},
-    balance::round,
-    config::{self, Config, DeviceConfig, Language, Layout, MAX_DEVICES, Role},
+    balance::{self, round},
+    config::{self, Config, DeviceConfig, Language, Layout, MAX_DEVICES, MAX_MICS, MicConfig},
     history::{
         HOP_MS, History, MOMENTARY_HOPS, Metric, RETENTION_HOPS, SHORT_TERM_HOPS, Stats, series,
         stats,
@@ -32,6 +32,7 @@ pub struct Engine {
 struct Inner {
     config: Config,
     save_error: Option<String>,
+    /// 監視対象と、それに紐づけたマイク。
     monitors: HashMap<String, Monitor>,
     /// 監視を外したデバイスの履歴。誤って外しても、戻せば続きから見られるように残す。
     parked: HashMap<String, History>,
@@ -41,6 +42,12 @@ struct Inner {
 pub struct Track {
     pub device: DeviceConfig,
     pub shared: Arc<Shared>,
+    pub mics: Vec<Mic>,
+}
+
+pub struct Mic {
+    pub config: MicConfig,
+    pub shared: Arc<Shared>,
 }
 
 #[derive(Serialize)]
@@ -49,6 +56,14 @@ pub struct Live {
     status: Status,
     momentary: Option<f64>,
     short_term: Option<f64>,
+    mics: Vec<LiveMic>,
+}
+
+#[derive(Serialize)]
+struct LiveMic {
+    id: String,
+    status: Status,
+    speaking: bool,
 }
 
 #[derive(Serialize)]
@@ -79,24 +94,16 @@ impl Engine {
     pub fn new(path: PathBuf) -> Self {
         let (config, written) = config::load(&path);
         let save_error = describe_error(&path, written);
-        let monitors = config
-            .devices
-            .iter()
-            .map(|d| {
-                (
-                    d.id.clone(),
-                    Monitor::start(d.id.clone(), History::default()),
-                )
-            })
-            .collect();
+        let mut inner = Inner {
+            config,
+            save_error,
+            monitors: HashMap::new(),
+            parked: HashMap::new(),
+        };
+        inner.sync_monitors();
         Engine {
             path,
-            inner: Mutex::new(Inner {
-                config,
-                save_error,
-                monitors,
-                parked: HashMap::new(),
-            }),
+            inner: Mutex::new(inner),
         }
     }
 
@@ -108,14 +115,11 @@ impl Engine {
 
     /// 設定を変更して保存する。
     pub fn update<T>(&self, change: impl FnOnce(&mut Config) -> T) -> T {
-        self.update_inner(|inner| change(&mut inner.config))
-    }
-
-    fn update_inner<T>(&self, change: impl FnOnce(&mut Inner) -> T) -> T {
         let mut inner = self.inner.lock().unwrap();
         let before = inner.config.clone();
-        let result = change(&mut inner);
+        let result = change(&mut inner.config);
         if inner.config != before {
+            inner.sync_monitors();
             inner.save_error = describe_error(&self.path, config::save(&self.path, &inner.config));
         }
         result
@@ -131,63 +135,88 @@ impl Engine {
     }
 
     pub fn add_device(&self, device: DeviceInfo) {
-        self.update_inner(|inner| {
-            let devices = &mut inner.config.devices;
+        self.update(|config| {
+            let devices = &mut config.devices;
             if devices.len() >= MAX_DEVICES || devices.iter().any(|d| d.id == device.id) {
                 return;
             }
             let color = config::free_color(devices);
-            let history = inner.parked.remove(&device.id).unwrap_or_default();
-            inner.monitors.insert(
-                device.id.clone(),
-                Monitor::start(device.id.clone(), history),
-            );
             devices.push(DeviceConfig {
                 id: device.id,
                 name: device.name,
                 label: String::new(),
                 kind: device.kind,
-                role: Role::default(),
                 color,
+                mics: Vec::new(),
             });
         });
     }
 
     pub fn remove_device(&self, id: &str) {
-        self.update_inner(|inner| {
-            inner.config.devices.retain(|d| d.id != id);
-            if let Some(monitor) = inner.monitors.remove(id) {
-                let history = std::mem::take(&mut *monitor.shared.history.lock().unwrap());
-                park(&mut inner.parked, id, history, now_hop());
-            }
-        });
-    }
-
-    pub fn set_role(&self, id: &str, role: Role) {
-        self.update(|config| {
-            if let Some(device) = config.devices.iter_mut().find(|d| d.id == id) {
-                device.role = role;
-            }
-        });
+        self.update(|config| config.devices.retain(|d| d.id != id));
     }
 
     pub fn set_label(&self, id: &str, label: &str) {
+        self.update_device(id, |device| device.label = label.trim().into());
+    }
+
+    /// `mic` で喋っている間の `id` の音量を調べられるようにする。
+    pub fn link_mic(&self, id: &str, mic: DeviceInfo) {
+        // 同じマイクをほかの監視対象にも紐づけていれば、名前を引き継ぐ。
+        let devices = self.config().0.devices;
+        let mut known = devices.iter().flat_map(|d| &d.mics);
+        let label = known
+            .find(|m| m.id == mic.id)
+            .map_or(String::new(), |m| m.label.clone());
+        self.update_device(id, |device| {
+            let mics = &mut device.mics;
+            if mics.len() >= MAX_MICS || mic.id == id || mics.iter().any(|m| m.id == mic.id) {
+                return;
+            }
+            mics.push(MicConfig {
+                id: mic.id,
+                name: mic.name,
+                label,
+                kind: mic.kind,
+            });
+        });
+    }
+
+    pub fn unlink_mic(&self, id: &str, mic_id: &str) {
+        self.update_device(id, |device| device.mics.retain(|m| m.id != mic_id));
+    }
+
+    pub fn set_mic_label(&self, id: &str, mic_id: &str, label: &str) {
+        self.update_device(id, |device| {
+            if let Some(mic) = device.mics.iter_mut().find(|m| m.id == mic_id) {
+                mic.label = label.trim().into();
+            }
+        });
+    }
+
+    fn update_device(&self, id: &str, change: impl FnOnce(&mut DeviceConfig)) {
         self.update(|config| {
             if let Some(device) = config.devices.iter_mut().find(|d| d.id == id) {
-                device.label = label.trim().into();
+                change(device);
             }
         });
     }
 
     pub fn tracks(&self) -> Vec<Track> {
         let inner = self.inner.lock().unwrap();
+        let shared = |id: &String| inner.monitors[id].shared.clone();
+        let mic = |config: &MicConfig| Mic {
+            shared: shared(&config.id),
+            config: config.clone(),
+        };
         inner
             .config
             .devices
             .iter()
             .map(|device| Track {
+                shared: shared(&device.id),
+                mics: device.mics.iter().map(mic).collect(),
                 device: device.clone(),
-                shared: inner.monitors[&device.id].shared.clone(),
             })
             .collect()
     }
@@ -198,10 +227,19 @@ impl Engine {
             .map(|track| {
                 let (momentary, short_term) = track.current();
                 Live {
-                    status: track.status(),
+                    status: track.shared.status(),
                     id: track.device.id,
                     momentary,
                     short_term,
+                    mics: track
+                        .mics
+                        .into_iter()
+                        .map(|mic| LiveMic {
+                            status: mic.shared.status(),
+                            speaking: mic.is_speaking(),
+                            id: mic.config.id,
+                        })
+                        .collect(),
                 }
             })
             .collect()
@@ -237,7 +275,25 @@ impl Engine {
     }
 }
 
-/// 監視を外したデバイスの履歴をしまう。履歴は 1 台で最大 28MB になるので、期限と台数で上限を設ける。
+impl Inner {
+    /// 設定にあるデバイスとマイクだけを計測している状態にする。
+    fn sync_monitors(&mut self) {
+        let needed: HashSet<&String> = self.config.captured_ids().collect();
+        for (id, monitor) in self.monitors.extract_if(|id, _| !needed.contains(id)) {
+            let history = std::mem::take(&mut *monitor.shared.history.lock().unwrap());
+            park(&mut self.parked, &id, history, now_hop());
+        }
+        for id in needed {
+            if !self.monitors.contains_key(id) {
+                let history = self.parked.remove(id).unwrap_or_default();
+                self.monitors
+                    .insert(id.clone(), Monitor::start(id.clone(), history));
+            }
+        }
+    }
+}
+
+/// 監視を外したデバイスの履歴をしまう。貯まり続けないように、期限と台数で上限を設ける。
 fn park(parked: &mut HashMap<String, History>, id: &str, history: History, now: i64) {
     parked.insert(id.to_owned(), history);
     parked.retain(|_, history| !history.is_empty() && now - history.end() < RETENTION_HOPS as i64);
@@ -258,10 +314,6 @@ fn describe_error(path: &Path, result: io::Result<()>) -> Option<String> {
 }
 
 impl Track {
-    pub fn status(&self) -> Status {
-        self.shared.status.lock().unwrap().clone()
-    }
-
     /// 現在の Momentary と Short-term。計測が止まっていれば `None`。
     pub fn current(&self) -> (Option<f64>, Option<f64>) {
         let history = self.shared.history.lock().unwrap();
@@ -275,14 +327,26 @@ impl Track {
     }
 }
 
+impl Mic {
+    /// いま喋っているか。画面で確かめやすいように、ひと呼吸の間は喋っているものとして扱う。
+    fn is_speaking(&self) -> bool {
+        const HOLD_HOPS: i64 = 5;
+        let history = self.shared.history.lock().unwrap();
+        history
+            .range(now_hop() - HOLD_HOPS, history.end())
+            .iter()
+            .any(balance::is_speaking)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::{BANDS, Point};
+    use crate::{audio::DeviceKind, history::Point};
 
     fn history(last: i64) -> History {
         let mut history = History::default();
-        history.push(last, Point::new(-20.0, -10.0, 0.0, [-40.0; BANDS]));
+        history.push(last, Point::new(-20.0, -10.0, 0.0));
         history
     }
 
@@ -298,5 +362,47 @@ mod tests {
         let a_day_later = 1200 + RETENTION_HOPS as i64;
         park(&mut parked, "new", history(a_day_later), a_day_later);
         assert_eq!(parked.keys().collect::<Vec<_>>(), ["new"]);
+    }
+
+    #[test]
+    fn a_shared_microphone_is_measured_until_nothing_needs_it() {
+        let dir = std::env::temp_dir().join(format!("onpachan-mics-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let engine = Engine::new(dir.join("config.json"));
+        let device = |id: &str| DeviceInfo {
+            id: id.into(),
+            name: id.into(),
+            kind: DeviceKind::Input,
+        };
+        let measured = || {
+            let inner = engine.inner.lock().unwrap();
+            let mut ids: Vec<_> = inner.monitors.keys().cloned().collect();
+            ids.sort();
+            ids
+        };
+        engine.add_device(device("a"));
+        engine.add_device(device("b"));
+        engine.link_mic("a", device("a"));
+        engine.link_mic("a", device("mic"));
+        engine.link_mic("a", device("mic"));
+        engine.set_mic_label("a", "mic", " 走者 ");
+        engine.link_mic("b", device("mic"));
+        let labels: Vec<_> = engine
+            .tracks()
+            .iter()
+            .flat_map(|t| &t.mics)
+            .map(|m| m.config.display_name().to_owned())
+            .collect();
+        assert_eq!(labels, ["走者", "走者"]);
+        assert_eq!(measured(), ["a", "b", "mic"]);
+
+        engine.unlink_mic("a", "mic");
+        assert_eq!(measured(), ["a", "b", "mic"]);
+        engine.add_device(device("mic"));
+        engine.remove_device("b");
+        assert_eq!(measured(), ["a", "mic"]);
+        engine.remove_device("mic");
+        assert_eq!(measured(), ["a"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

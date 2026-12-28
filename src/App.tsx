@@ -4,7 +4,7 @@ import { CompactView } from "./CompactView";
 import { Icon, IconButton, Segmented } from "./controls";
 import { LanguageContext, formatDuration, useTranslate } from "./i18n";
 import { LoudnessChart } from "./LoudnessChart";
-import { Readout } from "./Readout";
+import { Readout, describe } from "./Readout";
 import { Settings } from "./Settings";
 import { usePoll } from "./usePoll";
 
@@ -92,10 +92,19 @@ function FullView({ state, chart, live, levels, act, onCompact }: FullViewProps)
     void act(backend.setView({ language, range_seconds, metric, layout, ...change }));
   };
   const lanes = layout === "split" ? devices.map((d) => [d]) : [devices];
+  // マイクの音量は画面に出さないので、止まっていることはここで知らせる。
+  const micProblems = devices.flatMap(({ id, mics }) => {
+    const statuses = live.find((l) => l.id === id)?.mics;
+    return mics.map((mic) => {
+      const status = statuses?.find((s) => s.id === mic.id)?.status;
+      return status?.state === "unavailable" && `${displayName(mic, mics)}\n${describe(status, t)}`;
+    });
+  });
   const problems = [
     state.config_error && `${t("configError")}\n${state.config_error}`,
     state.mcp_error && `${t("mcpFailed")}\n${state.mcp_error}`,
-  ].filter((problem) => problem != null);
+    ...new Set(micProblems),
+  ].filter((problem) => typeof problem === "string");
 
   return (
     <div className="app">
@@ -143,6 +152,7 @@ function FullView({ state, chart, live, levels, act, onCompact }: FullViewProps)
       {settingsOpen && (
         <Settings
           state={state}
+          live={live}
           act={act}
           onLanguageChange={(language) => setView({ language })}
           onClose={() => setSettingsOpen(false)}

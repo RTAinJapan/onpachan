@@ -12,9 +12,6 @@ use serde::{Deserialize, Serialize};
 pub const HOP_MS: i64 = 100;
 pub const RETENTION_HOPS: usize = 24 * 60 * 60 * 10;
 
-/// 1/3 オクターブバンド数 (50Hz〜16kHz)。
-pub const BANDS: usize = 26;
-
 pub const MOMENTARY_HOPS: usize = 4;
 pub const SHORT_TERM_HOPS: usize = 30;
 
@@ -35,7 +32,7 @@ pub fn power_to_db(power: f64) -> f64 {
     }
 }
 
-/// 100ms 分の計測値。24 時間で 1 デバイスあたり約 28MB に収まるよう量子化している。
+/// 100ms 分の計測値。24 時間で 1 デバイスあたり約 5MB に収まるよう量子化している。
 #[derive(Clone, Copy)]
 pub struct Point {
     /// 0.01 LUFS 単位。`i16::MIN` は計測していない区間。
@@ -44,8 +41,6 @@ pub struct Point {
     peak: i16,
     /// 音声らしさ 0〜255。
     voice: u8,
-    /// 0.5dB 単位。0 が FLOOR_DB。
-    bands: [u8; BANDS],
 }
 
 impl Point {
@@ -53,16 +48,14 @@ impl Point {
         loudness: i16::MIN,
         peak: i16::MIN,
         voice: 0,
-        bands: [0; BANDS],
     };
 
-    pub fn new(loudness: f64, peak: f64, voice: f32, bands: [f64; BANDS]) -> Self {
+    pub fn new(loudness: f64, peak: f64, voice: f32) -> Self {
         let centi = |db: f64| (db.clamp(FLOOR_DB, 100.0) * 100.0).round() as i16;
         Point {
             loudness: centi(loudness),
             peak: centi(peak),
             voice: (voice * 255.0).round() as u8,
-            bands: bands.map(|db| ((db - FLOOR_DB) * 2.0).round().clamp(0.0, 255.0) as u8),
         }
     }
 
@@ -76,17 +69,6 @@ impl Point {
 
     pub fn voice(&self) -> f32 {
         self.voice as f32 / 255.0
-    }
-
-    /// 各バンドのパワー (フルスケール基準の線形値)。
-    pub fn band_powers(&self) -> [f64; BANDS] {
-        self.bands.map(|q| {
-            if q == 0 {
-                0.0
-            } else {
-                db_to_power(FLOOR_DB + q as f64 / 2.0)
-            }
-        })
     }
 
     fn is_gap(&self) -> bool {
@@ -294,7 +276,7 @@ mod tests {
     use super::*;
 
     fn point(lufs: f64) -> Point {
-        Point::new(lufs, lufs, 0.0, [FLOOR_DB; BANDS])
+        Point::new(lufs, lufs, 0.0)
     }
 
     #[test]

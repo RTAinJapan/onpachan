@@ -3,25 +3,28 @@ import {
   type AppState,
   type DeviceInfo,
   type Language,
+  type Live,
   MAX_DEVICES,
+  MAX_MICS,
   type MonitoredDevice,
-  type Role,
   backend,
   splitName,
 } from "./backend";
 import { Icon, IconButton, Problem, Segmented } from "./controls";
+import { Unavailable } from "./Readout";
 import { type Key, useTranslate } from "./i18n";
 import { usePoll } from "./usePoll";
 
 interface Props {
   state: AppState;
+  live: Live[];
   onLanguageChange: (language: Language) => void;
   act: (action: Promise<void>) => Promise<void>;
   onClose: () => void;
 }
 
 /** 一度決めたらめったに変えないものを、すべてここに集める。 */
-export function Settings({ state, onLanguageChange, act, onClose }: Props) {
+export function Settings({ state, live, onLanguageChange, act, onClose }: Props) {
   const t = useTranslate();
   const { config } = state;
   const ref = useRef<HTMLDialogElement>(null);
@@ -42,7 +45,7 @@ export function Settings({ state, onLanguageChange, act, onClose }: Props) {
           <h1>{t("settings")}</h1>
           <IconButton icon="close" label={t("close")} onClick={() => ref.current!.close()} />
         </header>
-        <Devices monitored={config.devices} language={config.language} act={act} />
+        <Devices monitored={config.devices} live={live} language={config.language} act={act} />
         <section className="row">
           <h2>{t("language")}</h2>
           <Segmented
@@ -85,7 +88,14 @@ const listDevices = () =>
     (error) => ({ devices: [] as DeviceInfo[], error: String(error) }),
   );
 
-function Devices({ monitored, language, act }: { monitored: MonitoredDevice[]; language: Language; act: Props["act"] }) {
+interface DevicesProps {
+  monitored: MonitoredDevice[];
+  live: Live[];
+  language: Language;
+  act: Props["act"];
+}
+
+function Devices({ monitored, live, language, act }: DevicesProps) {
   const t = useTranslate();
   // 開いた時点で選ばれていたものを先頭にまとめる。開いている間は、チェックを変えても行を動かさない。
   const [first] = useState<DeviceInfo[]>(monitored);
@@ -95,8 +105,9 @@ function Devices({ monitored, language, act }: { monitored: MonitoredDevice[]; l
 
   // 仮想サウンドカードは「1-2」「3-4」…と何台も並ぶので、番号の順にする。
   const order = new Intl.Collator(language, { numeric: true });
-  const missing = monitored.filter((d) => !has(list?.devices, d.id));
-  const rest = [...(list?.devices ?? []), ...missing]
+  const connected = [...(list?.devices ?? [])].sort((a, b) => order.compare(a.name, b.name));
+  const missing = monitored.filter((d) => !has(connected, d.id));
+  const rest = [...connected, ...missing]
     .filter((d) => !has(first, d.id))
     .sort((a, b) => order.compare(a.name, b.name));
 
@@ -109,7 +120,9 @@ function Devices({ monitored, language, act }: { monitored: MonitoredDevice[]; l
             key={device.id}
             device={device}
             monitored={monitored.find((d) => d.id === device.id)}
-            missing={!!list && !has(list.devices, device.id)}
+            connected={connected}
+            live={live.find((l) => l.id === device.id)}
+            missing={!!list && !has(connected, device.id)}
             full={monitored.length >= MAX_DEVICES}
             act={act}
           />
@@ -129,57 +142,128 @@ function Devices({ monitored, language, act }: { monitored: MonitoredDevice[]; l
 interface DeviceProps {
   device: DeviceInfo;
   monitored: MonitoredDevice | undefined;
+  connected: DeviceInfo[];
+  live: Live | undefined;
   missing: boolean;
   full: boolean;
   act: Props["act"];
 }
 
-const ROLES: Role[] = ["voice", "background", "other"];
-
-/** チェックを入れて追加したその場で、呼び名とバランス分析での役割も決める。 */
-function Device({ device, monitored, missing, full, act }: DeviceProps) {
+/** チェックを入れて追加したその場で、呼び名と、そこに混ざっているマイクも決める。 */
+function Device({ device, monitored, connected, live, missing, full, act }: DeviceProps) {
   const t = useTranslate();
   const { id, name, kind } = device;
-  // 並べて見比べるのは端子の名前なので、機器の名前は薄くする。
-  const [port, unit] = splitName(name);
   const disabled = !monitored && full;
   return (
-    <div className="device">
-      <label title={t(disabled ? "deviceLimit" : kind)}>
-        <input
-          type="checkbox"
-          checked={!!monitored}
-          disabled={disabled}
-          style={monitored && { accentColor: `var(--device-${monitored.color})` }}
-          onChange={(e) =>
-            void act(e.target.checked ? backend.addDevice({ id, name, kind }) : backend.removeDevice(id))
-          }
-        />
-        <span>
-          {port}
-          <span className="muted">{unit}</span>
-        </span>
-        {missing && <Problem icon="unplugged" detail={t("causeRemoved")} />}
-      </label>
-      {monitored && (
-        <>
+    <>
+      <div className="device">
+        <label title={t(disabled ? "deviceLimit" : kind)}>
           <input
-            type="text"
-            aria-label={t("label")}
-            title={t("labelHint")}
-            placeholder={t("label")}
-            defaultValue={monitored.label}
-            onChange={(e) => void act(backend.setLabel(id, e.target.value))}
+            type="checkbox"
+            checked={!!monitored}
+            disabled={disabled}
+            style={monitored && { accentColor: `var(--device-${monitored.color})` }}
+            onChange={(e) =>
+              void act(e.target.checked ? backend.addDevice({ id, name, kind }) : backend.removeDevice(id))
+            }
           />
-          <Segmented
-            label={t("role")}
-            value={monitored.role}
-            options={ROLES.map((role) => ({ value: role, content: t(role), title: t(`${role}Hint`) }))}
-            onChange={(role) => void act(backend.setRole(id, role))}
-          />
-        </>
-      )}
-    </div>
+          <Name name={name} />
+          {missing && <Problem icon="unplugged" detail={t("causeRemoved")} />}
+        </label>
+        {monitored && (
+          <>
+            <Label value={monitored.label} onChange={(label) => void act(backend.setLabel(id, label))} />
+            <MicPicker
+              candidates={connected.filter((d) => d.id !== id && !monitored.mics.some((m) => m.id === d.id))}
+              full={monitored.mics.length >= MAX_MICS}
+              onPick={(mic) => void act(backend.linkMic(id, mic))}
+            />
+          </>
+        )}
+      </div>
+      {monitored?.mics.map((mic) => {
+        const now = live?.mics.find((m) => m.id === mic.id);
+        return (
+          <div className="device mic" key={mic.id}>
+            <div className="mic-name">
+              <span className={now?.speaking ? "voice on" : "voice"} title={t(now?.speaking ? "speaking" : "silent")}>
+                <Icon name="mic" />
+              </span>
+              <Name name={mic.name} />
+              {now?.status.state === "unavailable" && <Unavailable status={now.status} />}
+            </div>
+            <Label value={mic.label} onChange={(label) => void act(backend.setMicLabel(id, mic.id, label))} />
+            <div className="mic-end">
+              <IconButton icon="close" label={t("unlinkMic")} onClick={() => void act(backend.unlinkMic(id, mic.id))} />
+            </div>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+/** 並べて見比べるのは端子の名前なので、機器の名前は薄くする。 */
+function Name({ name }: { name: string }) {
+  const [port, unit] = splitName(name);
+  return (
+    <span className="device-name">
+      {port}
+      <span className="muted">{unit}</span>
+    </span>
+  );
+}
+
+function Label({ value, onChange }: { value: string; onChange: (label: string) => void }) {
+  const t = useTranslate();
+  return (
+    <input
+      type="text"
+      aria-label={t("label")}
+      title={t("labelHint")}
+      placeholder={t("label")}
+      defaultValue={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
+
+interface MicPickerProps {
+  candidates: DeviceInfo[];
+  full: boolean;
+  onPick: (mic: DeviceInfo) => void;
+}
+
+/** 選ぶとすぐ紐づき、表示は「マイクを足す」のまま変わらない。 */
+function MicPicker({ candidates, full, onPick }: MicPickerProps) {
+  const t = useTranslate();
+  return (
+    <select
+      className="add-mic"
+      aria-label={t("addMic")}
+      title={t("addMicHint")}
+      value=""
+      disabled={full}
+      onChange={(e) => onPick(candidates.find((d) => d.id === e.target.value)!)}
+    >
+      <option value="" hidden>
+        {t("addMic")}
+      </option>
+      {(["input", "output"] as const).map((kind) => {
+        const devices = candidates.filter((d) => d.kind === kind);
+        return (
+          devices.length > 0 && (
+            <optgroup key={kind} label={t(kind)}>
+              {devices.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </optgroup>
+          )
+        );
+      })}
+    </select>
   );
 }
 

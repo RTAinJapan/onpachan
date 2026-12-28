@@ -11,6 +11,8 @@ use crate::{audio::DeviceKind, history::Metric};
 
 /// 同時に監視できる数。
 pub const MAX_DEVICES: usize = 16;
+/// 1 台に紐づけられるマイクの数。
+pub const MAX_MICS: usize = 16;
 /// 見分けのつく色の数。配色番号がこれだけ離れたデバイスは同じ色になる (`style.css` の `--device-*`)。
 const HUES: usize = 8;
 
@@ -55,20 +57,6 @@ pub enum Layout {
     Overlay,
 }
 
-#[derive(
-    Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum Role {
-    /// Speech that must stay intelligible (commentary, microphone, voice chat).
-    Voice,
-    /// Sound that plays behind the voice (game, music).
-    Background,
-    /// Not part of the balance analysis (e.g. a master mix).
-    #[default]
-    Other,
-}
-
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct DeviceConfig {
     pub id: String,
@@ -78,24 +66,41 @@ pub struct DeviceConfig {
     #[serde(default)]
     pub label: String,
     pub kind: DeviceKind,
-    #[serde(default)]
-    pub role: Role,
     /// 配色の番号 (0 始まり)。デバイスを増減しても他のデバイスの色が変わらないように保存する。
     pub color: usize,
+    /// この音に混ざっている声の、混ぜる前のチャンネル。
+    #[serde(default)]
+    pub mics: Vec<MicConfig>,
+}
+
+/// その人が喋っている時間を知るためだけに計測するデバイス。画面には音量を出さない。
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct MicConfig {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub label: String,
+    pub kind: DeviceKind,
+}
+
+fn display_name<'a>(label: &'a str, name: &'a str) -> &'a str {
+    if label.is_empty() { name } else { label }
 }
 
 impl DeviceConfig {
     pub fn display_name(&self) -> &str {
-        if self.label.is_empty() {
-            &self.name
-        } else {
-            &self.label
-        }
+        display_name(&self.label, &self.name)
     }
 
     /// `key` がこのデバイスの ID か、付けた名前か、OS でのデバイス名か。
     pub fn is_called(&self, key: &str) -> bool {
         self.id == key || self.display_name() == key || self.name == key
+    }
+}
+
+impl MicConfig {
+    pub fn display_name(&self) -> &str {
+        display_name(&self.label, &self.name)
     }
 }
 
@@ -152,7 +157,15 @@ impl Config {
             if *color >= MAX_DEVICES || before.iter().any(|d| d.color == *color) {
                 *color = free_color(before);
             }
+            rest[0].mics.truncate(MAX_MICS);
         }
+    }
+
+    /// 計測が必要なデバイスの ID。重複することがある。
+    pub fn captured_ids(&self) -> impl Iterator<Item = &String> {
+        self.devices
+            .iter()
+            .flat_map(|d| std::iter::once(&d.id).chain(d.mics.iter().map(|m| &m.id)))
     }
 }
 
@@ -278,7 +291,8 @@ mod tests {
     #[test]
     fn partial_and_out_of_range_files_are_repaired() {
         let path = temp_path("partial");
-        let device = r#"{"id":"a","name":"A","kind":"output","color":3}"#;
+        // role は、役割をデバイスごとに選んでいた頃のもの。
+        let device = r#"{"id":"a","name":"A","kind":"output","role":"background","color":3}"#;
         fs::write(
             &path,
             format!("\u{feff}{{\"language\":\"en\",\"range_seconds\":0,\"devices\":[{device},{device}]}}"),
