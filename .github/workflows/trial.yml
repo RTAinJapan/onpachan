@@ -1,0 +1,44 @@
+name: Trial
+on:
+  push:
+    branches: [claude/loving-cannon-ehg4o6]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: src
+      - uses: actions/download-artifact@v7
+        with:
+          name: onpachan
+          run-id: 52245898067
+          github-token: ${{ github.token }}
+      - name: Same script as release.yml, but as a draft on main
+        run: |
+          python3 - <<'E'
+          import yaml
+          s = yaml.safe_load(open("src/.github/workflows/release.yml"))["jobs"]["release"]["steps"][-1]["run"].rstrip()
+          open("release.sh", "w").write(s + " --draft\n")
+          E
+          tail -3 release.sh
+          MAIN=$(gh api repos/$GH_REPO/commits/main --jq .sha)
+          for TAG in v1.2.3-rc.1 v1.2.3; do
+            echo "== $TAG"; mkdir "$TAG"; cp -r onpachan.exe bundle "$TAG"
+            (cd "$TAG"; TAG=$TAG bash -c "GITHUB_SHA=$MAIN; . ../release.sh")
+            gh release view "$TAG" --json name,tagName,isDraft,isPrerelease,targetCommitish,assets --jq '{name,tagName,isDraft,isPrerelease,targetCommitish,assets:[.assets[]|{name,size}]}'
+            mkdir "dl-$TAG"
+            for f in "onpachan-$TAG.exe" "onpachan-$TAG-setup.exe"; do gh release download "$TAG" -p "$f" -D "dl-$TAG"; cmp "dl-$TAG/$f" "$TAG/$f" && echo "same: $f"; done
+          done
+      - name: Clean up
+        if: always()
+        run: |
+          for TAG in v1.2.3-rc.1 v1.2.3; do gh release delete "$TAG" --yes || true; done
+          echo "left: releases $(gh api repos/$GH_REPO/releases --jq length), tags $(gh api repos/$GH_REPO/tags --jq length)"
