@@ -22,6 +22,7 @@ const DENSE_WIDTH = 420;
 export function CompactView({ config, chart, live, levels, onExit }: Props) {
   const t = useTranslate();
   const { devices, metric, layout } = config;
+  const [highlight, setHighlight] = useState<string | null>(null);
   const [size, setSize] = useState({ width: innerWidth, height: innerHeight });
 
   useEffect(() => {
@@ -44,7 +45,14 @@ export function CompactView({ config, chart, live, levels, onExit }: Props) {
         <div className="lane" key={lane.map((d) => d.id).join()}>
           <div className="labels">
             {lane.map((device) => (
-              <Label key={device.id} device={device} live={live.find((l) => l.id === device.id)} metric={metric} />
+              <Label
+                key={device.id}
+                device={device}
+                name={displayName(device, devices)}
+                live={live.find((l) => l.id === device.id)}
+                metric={metric}
+                onHover={(hovering) => setHighlight(hovering ? device.id : null)}
+              />
             ))}
           </div>
           <LoudnessChart
@@ -52,6 +60,7 @@ export function CompactView({ config, chart, live, levels, onExit }: Props) {
             allDevices={devices}
             chart={chart}
             levels={levels}
+            highlight={highlight}
             timeAxis={!dense && i === lanes.length - 1}
             dense={dense}
           />
@@ -62,11 +71,19 @@ export function CompactView({ config, chart, live, levels, onExit }: Props) {
   );
 }
 
-function Label({ device, live, metric }: { device: MonitoredDevice; live: Live | undefined; metric: Config["metric"] }) {
+interface LabelProps {
+  device: MonitoredDevice;
+  name: string;
+  live: Live | undefined;
+  metric: Config["metric"];
+  onHover: (hovering: boolean) => void;
+}
+
+function Label({ device, name, live, metric, onHover }: LabelProps) {
   return (
-    <span className="label">
+    <span className="label" onPointerEnter={() => onHover(true)} onPointerLeave={() => onHover(false)}>
       <span className="line-key" style={{ background: `var(--device-${device.color})` }} />
-      <span className="name">{displayName(device)}</span>
+      <span className="name">{name}</span>
       {live?.status.state === "unavailable" ? (
         <Unavailable status={live.status} />
       ) : (

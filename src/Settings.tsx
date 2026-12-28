@@ -7,6 +7,7 @@ import {
   type MonitoredDevice,
   type Role,
   backend,
+  splitName,
 } from "./backend";
 import { Icon, IconButton, Problem, Segmented } from "./controls";
 import { type Key, useTranslate } from "./i18n";
@@ -126,8 +127,8 @@ const ROLES: Role[] = ["voice", "background", "other"];
 function Device({ device, monitored, missing, full, act }: DeviceProps) {
   const t = useTranslate();
   const { id, name, kind } = device;
-  // Windows のデバイス名は「端子の名前 (機器の名前)」。並べて見比べるのは前半なので、後半は薄くする。
-  const [, port, unit] = name.match(/^(.+?)( \(.+\))$/) ?? [, name, ""];
+  // 並べて見比べるのは端子の名前なので、機器の名前は薄くする。
+  const [port, unit] = splitName(name);
   const disabled = !monitored && full;
   return (
     <div className="device">

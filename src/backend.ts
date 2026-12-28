@@ -20,7 +20,18 @@ export interface MonitoredDevice extends DeviceInfo {
   color: number;
 }
 
-export const displayName = (device: MonitoredDevice) => device.label || device.name;
+/** Windows のデバイス名「端子の名前 (機器の名前)」を 2 つに分ける。 */
+export function splitName(name: string): [port: string, unit: string] {
+  const [, port, unit] = name.match(/^(.+?)( \(.+\))$/) ?? [];
+  return port && unit ? [port, unit] : [name, ""];
+}
+
+/** 画面に出す名前。付けた名前がなければ、`all` の中で区別がつく限り端子の名前だけにする。 */
+export function displayName({ label, name }: MonitoredDevice, all: MonitoredDevice[]) {
+  if (label) return label;
+  const [port] = splitName(name);
+  return all.filter((d) => splitName(d.name)[0] === port).length > 1 ? name : port;
+}
 
 export interface ViewSettings {
   language: Language;
@@ -68,7 +79,7 @@ export interface Chart {
   tracks: { id: string; values: (number | null)[]; stats: Stats }[];
 }
 
-export const MAX_DEVICES = 8;
+export const MAX_DEVICES = 16;
 
 export const backend = {
   appState: () => invoke<AppState>("app_state"),

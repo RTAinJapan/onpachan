@@ -9,8 +9,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{audio::DeviceKind, history::Metric};
 
-/// 配色が用意されている数。これを超えるデバイスは同時に監視できない。
-pub const MAX_DEVICES: usize = 8;
+/// 同時に監視できる数。
+pub const MAX_DEVICES: usize = 16;
+/// 見分けのつく色の数。配色番号がこれだけ離れたデバイスは同じ色になる (`style.css` の `--device-*`)。
+const HUES: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -142,10 +144,17 @@ impl Config {
     }
 }
 
-/// 使われていない最小の配色番号。`devices` は `MAX_DEVICES` 未満であること。
+/// 使われていない配色番号。まだ誰も使っていない色があれば、それを優先する。
+/// `devices` は `MAX_DEVICES` 未満であること。
 pub fn free_color(devices: &[DeviceConfig]) -> usize {
     (0..MAX_DEVICES)
-        .find(|c| devices.iter().all(|d| d.color != *c))
+        .filter(|c| devices.iter().all(|d| d.color != *c))
+        .min_by_key(|c| {
+            devices
+                .iter()
+                .filter(|d| d.color % HUES == c % HUES)
+                .count()
+        })
         .unwrap_or(0)
 }
 
@@ -267,6 +276,23 @@ mod tests {
             config.devices.iter().map(|d| d.color).collect::<Vec<_>>(),
             [3, 0]
         );
+    }
+
+    #[test]
+    fn colors_repeat_only_after_all_of_them_are_used() {
+        let device = |color| DeviceConfig {
+            color,
+            ..serde_json::from_str(r#"{"id":"a","name":"A","kind":"output","color":0}"#).unwrap()
+        };
+        let mut devices: Vec<DeviceConfig> = Vec::new();
+        for _ in 0..MAX_DEVICES {
+            devices.push(device(free_color(&devices)));
+        }
+        let colors: Vec<_> = devices.iter().map(|d| d.color).collect();
+        assert_eq!(colors, (0..MAX_DEVICES).collect::<Vec<_>>());
+
+        // 9 は 1 と同じ色なので、1 が空いていても 2 を選ぶ。
+        assert_eq!(free_color(&[device(0), device(9)]), 2);
     }
 
     #[test]

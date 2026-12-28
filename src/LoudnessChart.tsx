@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
-import type { Chart, MonitoredDevice } from "./backend";
+import { type Chart, type MonitoredDevice, displayName } from "./backend";
 
 const TOP_LUFS = 0;
 const BOTTOM_LUFS = -60;
@@ -10,6 +10,10 @@ const SILENCE_LUFS = -70;
 const TIME_AXIS_HEIGHT = 26;
 const PADDING_TOP = 8;
 const PADDING_BOTTOM = 6;
+/** 見分けのつく色の数。デバイスがこれより多いと、同じ色が 2 台ずつになる。 */
+const HUES = 8;
+/** 1 台を目立たせている間の、ほかのデバイスの濃さ。 */
+const DIMMED = 0.15;
 
 /** 計測していなければ「–」、無音なら「−∞」。 */
 export function formatLevel(value: number | null | undefined) {
@@ -25,12 +29,14 @@ interface Props {
   chart: Chart | undefined;
   /** 右端のメーターに出す現在の Momentary。 */
   levels: Map<string, number | null>;
+  /** 目立たせるデバイス。このグラフになければ、どれも同じ濃さで描く。 */
+  highlight: string | null;
   timeAxis: boolean;
   /** 狭い場所に置くときの、線と文字を小さくしてカーソルを省いた描き方。 */
   dense: boolean;
 }
 
-export function LoudnessChart({ devices, allDevices, chart, levels, timeAxis, dense }: Props) {
+export function LoudnessChart({ devices, allDevices, chart, levels, highlight, timeAxis, dense }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot>(null);
   const latest = useRef(chart);
@@ -46,6 +52,7 @@ export function LoudnessChart({ devices, allDevices, chart, levels, timeAxis, de
 
   const colors = devices.map((d) => d.color).join();
   const ids = devices.map((d) => d.id).join("\n");
+  const highlighted = devices.findIndex((d) => d.id === highlight);
 
   useEffect(() => {
     const element = container.current!;
@@ -64,6 +71,7 @@ export function LoudnessChart({ devices, allDevices, chart, levels, timeAxis, de
         height: element.clientHeight,
         padding: [PADDING_TOP, 0, timeAxis ? 0 : PADDING_BOTTOM, 0],
         legend: { show: false },
+        focus: { alpha: DIMMED },
         cursor: dense
           ? { show: false }
           : {
@@ -121,6 +129,11 @@ export function LoudnessChart({ devices, allDevices, chart, levels, timeAxis, de
     };
   }, [ids, colors, timeAxis, dense, theme]);
 
+  // グラフを作り直した後も、目立たせている線を引き継ぐ。
+  useEffect(() => {
+    plot.current?.setSeries(highlighted < 0 ? null : highlighted + 1, { focus: true });
+  }, [highlighted, ids, colors, timeAxis, dense, theme]);
+
   useEffect(() => {
     latest.current = chart;
     plot.current?.setData(toPlotData(chart, ids));
@@ -134,8 +147,8 @@ export function LoudnessChart({ devices, allDevices, chart, levels, timeAxis, de
         aria-hidden
         style={{ paddingTop: PADDING_TOP, paddingBottom: timeAxis ? TIME_AXIS_HEIGHT : PADDING_BOTTOM }}
       >
-        {devices.map((device) => (
-          <div className="meter" key={device.id}>
+        {devices.map((device, i) => (
+          <div className="meter" key={device.id} style={{ opacity: highlighted < 0 || highlighted === i ? 1 : DIMMED }}>
             <div
               style={{
                 height: `${meterHeight(levels.get(device.id))}%`,
@@ -152,23 +165,32 @@ export function LoudnessChart({ devices, allDevices, chart, levels, timeAxis, de
   );
 }
 
-/** 並びは右の数値と同じなので、デバイス名は繰り返さない。 */
+/** 色だけで見分けがつくうちは、デバイス名を繰り返さない。 */
 function Tooltip(props: { chart: Chart; index: number; left: number; devices: MonitoredDevice[]; plot: uPlot }) {
   const { chart, index, left, devices, plot } = props;
-  const x = plot.over.offsetLeft + left;
-  const onRight = left > plot.over.clientWidth / 2;
+  const box = useRef<HTMLDivElement>(null);
   const time = new Date(chart.start_ms + index * chart.step_ms);
+  const named = devices.length > HUES;
+
+  // 段が低いときや台数が多いときも、ウィンドウからはみ出さない位置に置く。
+  useLayoutEffect(() => {
+    const { style, offsetWidth, offsetHeight } = box.current!;
+    const over = plot.over.getBoundingClientRect();
+    const x = over.left + left;
+    const place = (wanted: number, room: number) => `${Math.max(Math.min(wanted, room - 8), 8)}px`;
+    style.left = place(left > over.width / 2 ? x - 12 - offsetWidth : x + 12, innerWidth - offsetWidth);
+    style.top = place(over.top + 4, innerHeight - offsetHeight);
+  });
+
   return (
-    <div
-      className="tooltip"
-      style={onRight ? { right: `calc(100% - ${x - 12}px)` } : { left: x + 12 }}
-    >
+    <div className={named ? "tooltip named" : "tooltip"} ref={box}>
       <time>{formatTime(time, true)}</time>
       {devices.map((device) => {
         const value = chart.tracks.find((track) => track.id === device.id)?.values[index];
         return (
           <div key={device.id}>
             <span className="line-key" style={{ background: `var(--device-${device.color})` }} />
+            {named && <span className="name">{displayName(device, devices)}</span>}
             <strong>{formatLevel(value)}</strong>
           </div>
         );

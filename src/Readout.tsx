@@ -1,17 +1,19 @@
-import { type Live, type Metric, type MonitoredDevice, type Stats, type Status, displayName } from "./backend";
+import type { Live, Metric, MonitoredDevice, Stats, Status } from "./backend";
 import { Problem } from "./controls";
 import { formatLevel } from "./LoudnessChart";
 import { type Key, useTranslate } from "./i18n";
 
 interface Props {
   device: MonitoredDevice;
+  name: string;
   live: Live | undefined;
   stats: Stats | undefined;
   metric: Metric;
+  onHover: (hovering: boolean) => void;
 }
 
 /** デバイス 1 台分の数値。グラフの右端、いまの音量を指すメーターの隣に置く。 */
-export function Readout({ device, live, stats, metric }: Props) {
+export function Readout({ device, name, live, stats, metric, onHover }: Props) {
   const t = useTranslate();
   // ラウドネスメーターで使われている略称をそのまま出す。
   const figures: [string, Key, number | null | undefined][] = [
@@ -21,10 +23,10 @@ export function Readout({ device, live, stats, metric }: Props) {
   ];
   const [whole, fraction] = formatLevel(live?.[metric]).split(".");
   return (
-    <section className="readout">
+    <section className="readout" onPointerEnter={() => onHover(true)} onPointerLeave={() => onHover(false)}>
       <h2 title={device.name}>
         <span className="line-key" style={{ background: `var(--device-${device.color})` }} />
-        <span>{displayName(device)}</span>
+        <span>{name}</span>
       </h2>
       <p className="level">
         {live?.status.state === "unavailable" ? (
@@ -38,9 +40,9 @@ export function Readout({ device, live, stats, metric }: Props) {
       </p>
       <dl>
         {figures.map(
-          ([label, name, value]) =>
+          ([label, meaning, value]) =>
             value != null && (
-              <div key={label} title={t(name)}>
+              <div key={label} title={t(meaning)}>
                 <dt>{label}</dt>
                 <dd>{formatLevel(value)}</dd>
               </div>

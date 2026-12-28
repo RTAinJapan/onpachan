@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { type AppState, type Chart, type Config, type Live, type ViewSettings, backend } from "./backend";
+import { type AppState, type Chart, type Config, type Live, type ViewSettings, backend, displayName } from "./backend";
 import { CompactView } from "./CompactView";
 import { Icon, IconButton, Segmented } from "./controls";
 import { LanguageContext, formatDuration, useTranslate } from "./i18n";
@@ -84,6 +84,7 @@ interface FullViewProps {
 function FullView({ state, chart, live, levels, act, onCompact }: FullViewProps) {
   const t = useTranslate();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [highlight, setHighlight] = useState<string | null>(null);
   const { config } = state;
   const { devices, layout, metric } = config;
 
@@ -119,6 +120,7 @@ function FullView({ state, chart, live, levels, act, onCompact }: FullViewProps)
                 allDevices={devices}
                 chart={chart}
                 levels={levels}
+                highlight={highlight}
                 timeAxis={i === lanes.length - 1}
                 dense={false}
               />
@@ -127,9 +129,11 @@ function FullView({ state, chart, live, levels, act, onCompact }: FullViewProps)
                   <Readout
                     key={device.id}
                     device={device}
+                    name={displayName(device, devices)}
                     live={live.find((l) => l.id === device.id)}
                     stats={chart?.tracks.find((track) => track.id === device.id)?.stats}
                     metric={metric}
+                    onHover={(hovering) => setHighlight(hovering ? device.id : null)}
                   />
                 ))}
               </div>

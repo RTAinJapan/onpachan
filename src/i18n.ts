@@ -20,7 +20,7 @@ const ja = {
 
   addDevice: "デバイスを追加",
   noDevices: "デバイスがありません",
-  deviceLimit: "監視できるのは8台までです",
+  deviceLimit: "監視できるのは16台までです",
   monitored: "監視中",
   output: "再生デバイス",
   input: "録音デバイス",
@@ -67,7 +67,7 @@ const en: Record<keyof typeof ja, string> = {
 
   addDevice: "Add devices",
   noDevices: "No devices",
-  deviceLimit: "You can monitor up to 8 devices",
+  deviceLimit: "You can monitor up to 16 devices",
   monitored: "Monitored",
   output: "Playback devices",
   input: "Recording devices",

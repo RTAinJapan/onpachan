@@ -16,7 +16,8 @@
   background: var(--plane);
 }
 
-/* 隣り合う色が色覚によらず見分けられる順に並べてある。順番を変えないこと。 */
+/* 隣り合う色が色覚によらず見分けられる順に並べてある。順番を変えないこと。
+   見分けのつく色はこれ以上増やせないので、9 台目からは同じ色を繰り返す。 */
 :root {
   --device-0: #257de0;
   --device-1: #f47230;
@@ -26,6 +27,14 @@
   --device-5: #008a17;
   --device-6: #6a4ce2;
   --device-7: #ec4647;
+  --device-8: var(--device-0);
+  --device-9: var(--device-1);
+  --device-10: var(--device-2);
+  --device-11: var(--device-3);
+  --device-12: var(--device-4);
+  --device-13: var(--device-5);
+  --device-14: var(--device-6);
+  --device-15: var(--device-7);
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -253,6 +262,8 @@ main .lane + .lane {
   display: flex;
   flex-direction: column;
   width: 220px;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 main .lane:last-child .readouts {
@@ -260,12 +271,17 @@ main .lane:last-child .readouts {
 }
 
 .readout {
-  flex: 1 0 70px;
+  flex: 1 0 28px;
   display: flex;
   flex-direction: column;
   justify-content: center;
   padding: 0 14px 0 6px;
   container-type: size;
+}
+
+/* 重ねて表示しているときだけ。 */
+.readout:hover:not(:only-child) {
+  background: var(--control);
 }
 
 .readout h2 {
@@ -325,6 +341,25 @@ main .lane:last-child .readouts {
   font-weight: 500;
 }
 
+/* 台数が多くて低くなったら、名前と音量だけを 1 行に並べる。 */
+@container (max-height: 66px) {
+  .readout h2 {
+    padding-right: 60px;
+  }
+
+  .readout .level {
+    height: 22px;
+    margin-top: -19px;
+    font-size: 20px;
+    line-height: 22px;
+    text-align: right;
+  }
+
+  .readout dl {
+    display: none;
+  }
+}
+
 .chart {
   position: relative;
   display: flex;
@@ -346,6 +381,7 @@ main .lane:last-child .readouts {
 .meters {
   display: flex;
   gap: 2px;
+  max-width: 92px;
   padding: 0 10px 0 4px;
 }
 
@@ -361,8 +397,7 @@ main .lane:last-child .readouts {
 }
 
 .tooltip {
-  position: absolute;
-  top: 12px;
+  position: fixed;
   z-index: 1;
   display: grid;
   gap: 2px;
@@ -382,6 +417,24 @@ main .lane:last-child .readouts {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.tooltip.named {
+  grid: auto-flow / auto auto;
+  column-gap: 20px;
+}
+
+.tooltip.named time {
+  grid-column: 1 / -1;
+}
+
+.tooltip .name {
+  flex: 1;
+  max-width: 160px;
+  overflow: hidden;
+  color: var(--ink-2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .tooltip strong {

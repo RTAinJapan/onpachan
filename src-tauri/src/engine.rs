@@ -19,6 +19,8 @@ use crate::{
     },
 };
 
+/// 監視を外した後も履歴を残しておく台数。
+const MAX_PARKED: usize = 8;
 /// グラフ 1 本あたりのおおよその点数。
 const CHART_POINTS: i64 = 600;
 
@@ -239,7 +241,7 @@ impl Engine {
 fn park(parked: &mut HashMap<String, History>, id: &str, history: History, now: i64) {
     parked.insert(id.to_owned(), history);
     parked.retain(|_, history| !history.is_empty() && now - history.end() < RETENTION_HOPS as i64);
-    while parked.len() > MAX_DEVICES {
+    while parked.len() > MAX_PARKED {
         let oldest = parked
             .iter()
             .min_by_key(|(_, history)| history.end())
@@ -290,7 +292,7 @@ mod tests {
         for i in 0..100 {
             park(&mut parked, &format!("device {i}"), history(1000 + i), 1200);
         }
-        assert_eq!(parked.len(), MAX_DEVICES);
+        assert_eq!(parked.len(), MAX_PARKED);
         assert!(parked.contains_key("device 99") && !parked.contains_key("device 50"));
 
         let a_day_later = 1200 + RETENTION_HOPS as i64;
