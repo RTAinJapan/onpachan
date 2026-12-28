@@ -14,7 +14,7 @@ use std::{
 };
 
 use audio::DeviceInfo;
-use config::{Config, Role, Theme};
+use config::{Config, Theme};
 use engine::{Chart, Engine, Live, ViewSettings};
 use mcp::McpServer;
 use serde::Serialize;
@@ -115,8 +115,18 @@ fn remove_device(engine: EngineState, id: &str) {
 }
 
 #[tauri::command]
-fn set_role(engine: EngineState, id: &str, role: Role) {
-    engine.set_role(id, role);
+fn link_mic(engine: EngineState, id: &str, mic: DeviceInfo) {
+    engine.link_mic(id, mic);
+}
+
+#[tauri::command]
+fn unlink_mic(engine: EngineState, id: &str, mic_id: &str) {
+    engine.unlink_mic(id, mic_id);
+}
+
+#[tauri::command]
+fn set_mic_label(engine: EngineState, id: &str, mic_id: &str, label: &str) {
+    engine.set_mic_label(id, mic_id, label);
 }
 
 #[tauri::command]
@@ -173,7 +183,9 @@ pub fn run() {
             list_devices,
             add_device,
             remove_device,
-            set_role,
+            link_mic,
+            unlink_mic,
+            set_mic_label,
             set_label,
             set_view,
             set_theme,

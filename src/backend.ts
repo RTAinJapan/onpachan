@@ -5,7 +5,6 @@ export type Language = "ja" | "en";
 export type Theme = "light" | "dark" | "device";
 export type Metric = "momentary" | "short_term";
 export type Layout = "split" | "overlay";
-export type Role = "voice" | "background" | "other";
 export type DeviceKind = "output" | "input";
 
 export interface DeviceInfo {
@@ -17,9 +16,14 @@ export interface DeviceInfo {
 export interface MonitoredDevice extends DeviceInfo {
   /** ユーザーが付けた名前。付けていなければ空。 */
   label: string;
-  role: Role;
   /** 配色の番号 (0 始まり)。 */
   color: number;
+  /** この音に混ざっている声の、混ぜる前のチャンネル。喋っている時間を知るために使う。 */
+  mics: Mic[];
+}
+
+export interface Mic extends DeviceInfo {
+  label: string;
 }
 
 /** Windows のデバイス名「端子の名前 (機器の名前)」を 2 つに分ける。 */
@@ -29,7 +33,7 @@ export function splitName(name: string): [port: string, unit: string] {
 }
 
 /** 画面に出す名前。付けた名前がなければ、`all` の中で区別がつく限り端子の名前だけにする。 */
-export function displayName({ label, name }: MonitoredDevice, all: MonitoredDevice[]) {
+export function displayName({ label, name }: Mic, all: Mic[]) {
   if (label) return label;
   const [port] = splitName(name);
   return all.filter((d) => splitName(d.name)[0] === port).length > 1 ? name : port;
@@ -65,6 +69,7 @@ export interface Live {
   status: Status;
   momentary: number | null;
   short_term: number | null;
+  mics: { id: string; status: Status; speaking: boolean }[];
 }
 
 export interface Stats {
@@ -83,14 +88,18 @@ export interface Chart {
 }
 
 export const MAX_DEVICES = 16;
+/** 1 台に紐づけられるマイクの数。 */
+export const MAX_MICS = 16;
 
 export const backend = {
   appState: () => invoke<AppState>("app_state"),
   listDevices: () => invoke<DeviceInfo[]>("list_devices"),
   addDevice: (device: DeviceInfo) => invoke<void>("add_device", { device }),
   removeDevice: (id: string) => invoke<void>("remove_device", { id }),
-  setRole: (id: string, role: Role) => invoke<void>("set_role", { id, role }),
   setLabel: (id: string, label: string) => invoke<void>("set_label", { id, label }),
+  linkMic: (id: string, mic: DeviceInfo) => invoke<void>("link_mic", { id, mic }),
+  unlinkMic: (id: string, micId: string) => invoke<void>("unlink_mic", { id, micId }),
+  setMicLabel: (id: string, micId: string, label: string) => invoke<void>("set_mic_label", { id, micId, label }),
   setView: (view: ViewSettings) => invoke<void>("set_view", { view }),
   setTheme: (theme: Theme) => invoke<void>("set_theme", { theme }),
   setMcpPort: (port: number) => invoke<void>("set_mcp_port", { port }),

@@ -2409,7 +2409,6 @@ dependencies = [
  "cpal",
  "earshot",
  "ebur128",
- "realfft",
  "rmcp",
  "rtrb",
  "rubato",

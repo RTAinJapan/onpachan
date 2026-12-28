@@ -1,7 +1,6 @@
 //! 計測結果をエージェントに渡す MCP サーバー (Streamable HTTP, 127.0.0.1 のみ)。
 
 use std::{
-    collections::HashMap,
     io,
     net::SocketAddr,
     pin::Pin,
@@ -30,26 +29,29 @@ use tokio_io_timeout::TimeoutStream;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    audio::{DeviceKind, Status, now_hop},
-    balance::{self, Balance, Excerpt, round},
-    config::Role,
-    engine::{Engine, Track},
+    audio::{DeviceKind, Shared, Status, now_hop},
+    balance::{self, Analysis, Excerpt, round},
+    engine::{Engine, Mic, Track},
     history::{HOP_MS, Metric, Stats, series, stats},
 };
 
 const INSTRUCTIONS: &str = "\
 onpachan continuously measures the loudness of each audio device the user monitors, so you can advise on mixing \
-(for example, the balance between a commentator and game audio on a live stream). It is read-only: it cannot change any volume.
+(for example, whether a commentator is losing to the game audio on a live stream). It is read-only: it cannot change any volume.
+
+A monitored device usually carries the output after mixing (game, sound effects and voices together). The user can link to it the \
+microphones that went into that mix. A microphone is only used to tell when that person speaks.
 
 Suggested workflow:
-1. get_devices - see which devices are monitored, their role (voice / background / other) and how far back data exists.
-2. analyze_voice_balance - find out whether speech is buried by the background or the other way round, when it happened, \
-and how much gain change would fix it.
-3. get_loudness_summary / get_loudness_timeline - check absolute levels against a delivery target \
+1. get_devices - see which devices are monitored, which microphones are linked and how far back data exists.
+2. analyze_voice_balance - find out whether the mix gets louder while each person speaks. \
+If it rises clearly, the voice is not losing to the rest.
+3. get_loudness_summary / get_loudness_timeline - check the mix against a delivery target \
 (e.g. around -14 LUFS for YouTube, -23 LUFS for EBU R128 broadcast) and see how levels moved over time.
 
-Levels are measured at each device. If a fader after the device (such as in OBS) changes the level before viewers hear it, \
-ask the user for that gain and pass it through gains_db. Times are RFC 3339. Data is kept for up to 24 hours while the app is running.";
+Ducking, or a compressor or limiter on the mix, makes the mix rise less than the voice deserves, and so does a delay of more than \
+about 0.3 s between microphone and mix. Ask the user about them before calling a voice buried. \
+Times are RFC 3339. Data is kept for up to 24 hours while the app is running.";
 
 #[derive(Deserialize, JsonSchema)]
 struct RangeParams {
@@ -121,6 +123,27 @@ struct TimeRange {
     end: String,
 }
 
+/// 記録がある期間。
+fn recorded(shared: &Shared) -> Option<TimeRange> {
+    let history = shared.history.lock().unwrap();
+    let range = HopRange {
+        from: history.first(),
+        to: history.end(),
+    };
+    (!history.is_empty()).then(|| range.into())
+}
+
+impl From<Mic> for Microphone {
+    fn from(mic: Mic) -> Self {
+        Microphone {
+            status: mic.shared.status(),
+            recorded: recorded(&mic.shared),
+            name: mic.config.display_name().into(),
+            os_name: mic.config.name,
+        }
+    }
+}
+
 impl From<HopRange> for TimeRange {
     fn from(range: HopRange) -> Self {
         TimeRange {
@@ -144,13 +167,23 @@ struct Device {
     /// The device name in the operating system.
     os_name: String,
     kind: DeviceKind,
-    role: Role,
     status: Status,
     /// Current momentary (400ms) loudness, LUFS. -120 means digital silence. Null while not measuring.
     momentary_lufs: Option<f64>,
     /// Current short-term (3s) loudness, LUFS.
     short_term_lufs: Option<f64>,
     /// Time range for which measurements exist. There may be gaps where the device was unavailable.
+    recorded: Option<TimeRange>,
+    /// Microphones linked by the user: voices that are part of this device's sound.
+    microphones: Vec<Microphone>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct Microphone {
+    name: String,
+    /// The device name in the operating system.
+    os_name: String,
+    status: Status,
     recorded: Option<TimeRange>,
 }
 
@@ -172,11 +205,8 @@ struct Summary {
 struct DeviceSummary {
     id: String,
     name: String,
-    role: Role,
     /// Seconds within the range that were actually measured.
     measured_seconds: f64,
-    /// Seconds in which speech was detected on this device. Reliable on a voice device only: music and game audio are sometimes mistaken for speech.
-    speech_seconds: f64,
     #[serde(flatten)]
     stats: Stats,
 }
@@ -215,30 +245,26 @@ struct DeviceTimeline {
 struct BalanceParams {
     #[serde(flatten)]
     range: RangeParams,
-    /// Devices (ids or exact names) carrying the voice. Default: devices with the role `voice`.
-    voice_device_ids: Option<Vec<String>>,
-    /// Devices (ids or exact names) whose sum is the background. Default: devices with the role `background`.
-    background_device_ids: Option<Vec<String>>,
-    /// Gain in dB per device (id or exact name) to assume when evaluating, e.g. {"Game": -4}. Use it for faders applied after the device, or to test a change before recommending it.
-    gains_db: Option<HashMap<String, f64>>,
-    /// Maximum number of problem utterances to return for each direction (voice hard to hear, background buried). Default 10.
+    /// Device ids or exact names. Default: all monitored devices with linked microphones.
+    device_ids: Option<Vec<String>>,
+    /// Maximum number of utterances to return for each direction (voice losing, everything else buried). Default 10.
     max_excerpts: Option<usize>,
 }
 
 #[derive(Serialize, JsonSchema)]
 struct BalanceReport {
     range: TimeRange,
-    background_devices: Vec<String>,
-    /// One report per voice device. Each voice is compared with the background only, not with other voices.
-    voices: Vec<VoiceReport>,
+    /// One report per microphone linked to each device.
+    reports: Vec<VoiceReport>,
 }
 
 #[derive(Serialize, JsonSchema)]
 struct VoiceReport {
-    device_id: String,
-    device_name: String,
-    /// Null if no speech overlapping with background measurements was found in the range.
-    balance: Option<Balance>,
+    /// Name of the monitored device: the mix.
+    device: String,
+    microphone: String,
+    #[serde(flatten)]
+    analysis: Analysis,
     /// The worst utterances judged voice_buried / voice_marginal and background_buried, in chronological order.
     problem_excerpts: Vec<TimedExcerpt>,
 }
@@ -282,7 +308,7 @@ fn select(
         .collect())
 }
 
-/// 同時に走らせる集計の数。24 時間分を集計すると、履歴の写しだけで 1 台あたり約 30MB 使う。
+/// 同時に走らせる集計の数。24 時間分を集計すると、履歴の写しだけで、マイクも含めて 1 台あたり約 7MB 使う。
 static ANALYSES: Semaphore = Semaphore::const_new(2);
 
 /// 長い範囲の集計は 1 秒近くかかり得るので、非同期ランタイムを塞がないようにする。
@@ -303,32 +329,22 @@ async fn blocking<T: Send + 'static>(
 #[tool_router]
 impl Server {
     #[tool(
-        description = "List monitored audio devices with their role, current loudness and the time range for which measurements exist.",
+        description = "List monitored audio devices with their linked microphones, current loudness and the time range for which measurements exist.",
         annotations(read_only_hint = true)
     )]
     async fn get_devices(&self) -> Result<Json<Devices>, String> {
         let devices = self.engine.tracks().into_iter().map(|track| {
             let (momentary, short_term) = track.current();
-            let status = track.status();
-            let history = track.shared.history.lock().unwrap();
-            let recorded = (!history.is_empty()).then(|| {
-                HopRange {
-                    from: history.first(),
-                    to: history.end(),
-                }
-                .into()
-            });
-            drop(history);
             Device {
                 name: track.device.display_name().into(),
                 id: track.device.id,
                 os_name: track.device.name,
                 kind: track.device.kind,
-                role: track.device.role,
-                status,
+                status: track.shared.status(),
                 momentary_lufs: round1(momentary),
                 short_term_lufs: round1(short_term),
-                recorded,
+                recorded: recorded(&track.shared),
+                microphones: track.mics.into_iter().map(Microphone::from).collect(),
             }
         });
         Ok(Json(Devices {
@@ -338,7 +354,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Loudness statistics per device over a time range: integrated loudness, loudness range, maximum momentary/short-term loudness, true peak, and seconds of detected speech.",
+        description = "Loudness statistics per device over a time range: integrated loudness, loudness range, maximum momentary/short-term loudness, and true peak.",
         annotations(read_only_hint = true)
     )]
     async fn get_loudness_summary(
@@ -361,9 +377,7 @@ impl Server {
                     DeviceSummary {
                         name: track.device.display_name().into(),
                         id: track.device.id,
-                        role: track.device.role,
                         measured_seconds: seconds(points.iter().flatten().count()),
-                        speech_seconds: round(balance::speech_seconds(&points), 1),
                         stats: Stats {
                             integrated_lufs: round1(stats.integrated_lufs),
                             loudness_range_lu: round1(stats.loudness_range_lu),
@@ -422,7 +436,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Detect speech on the voice device(s) and judge, utterance by utterance, whether it is buried by the background (game/music) or the background is buried by the voice. Compares frequency bands (ANSI S3.5 Speech Intelligibility Index), not just overall loudness. Returns time shares per verdict, problem excerpts with timestamps, a what-if table of background gains, and the largest background gain that keeps speech clear.",
+        description = "Judge whether each voice holds its own in the mix. Uses the linked microphone only to tell when that person speaks, and compares the loudness (LUFS) of the monitored device during speech with the closest moments when nobody speaks: a clear rise means the voice is not losing. Returns the overall verdict and rise, time shares per verdict, and the worst utterances with timestamps.",
         annotations(read_only_hint = true)
     )]
     async fn analyze_voice_balance(
@@ -436,93 +450,52 @@ impl Server {
 
 fn analyze_voice_balance(engine: &Engine, params: BalanceParams) -> Result<BalanceReport, String> {
     let range = params.range.resolve()?;
-    let voices = select(engine, params.voice_device_ids.as_deref(), |t| {
-        t.device.role == Role::Voice
-    })?;
-    let backgrounds = select(engine, params.background_device_ids.as_deref(), |t| {
-        t.device.role == Role::Background
-    })?;
-    for (tracks, role, param) in [
-        (&voices, "voice", "voice_device_ids"),
-        (&backgrounds, "background", "background_device_ids"),
-    ] {
-        if tracks.is_empty() {
-            return Err(format!(
-                "No device has the role '{role}'. Ask the user to set it in onpachan, or pass {param} (see get_devices)."
-            ));
-        }
-    }
-    if let Some(both) = voices
-        .iter()
-        .find(|v| backgrounds.iter().any(|b| b.device.id == v.device.id))
-    {
+    let tracks = select(engine, params.device_ids.as_deref(), |t| !t.mics.is_empty())?;
+    let unlinked = tracks.iter().find(|t| t.mics.is_empty());
+    if tracks.is_empty() || unlinked.is_some() {
+        let device = unlinked.map_or("any monitored device".into(), |t| {
+            format!("'{}'", t.device.display_name())
+        });
         return Err(format!(
-            "'{}' cannot be both voice and background.",
-            both.device.display_name()
+            "No microphone is linked to {device}. Ask the user to link the microphones that are part of the mix in onpachan's settings."
         ));
     }
-    let gains = params.gains_db.unwrap_or_default();
-    if let Some(unknown) = gains.keys().find(|key| {
-        !voices
-            .iter()
-            .chain(&backgrounds)
-            .any(|t| t.device.is_called(key))
-    }) {
-        return Err(format!(
-            "gains_db: '{unknown}' is not one of the analyzed devices."
-        ));
-    }
-    let gain = |track: &Track| {
-        gains
-            .iter()
-            .find(|(key, _)| track.device.is_called(key))
-            .map_or(0.0, |(_, gain)| *gain)
-    };
 
-    let points = |track: &Track| {
-        track
-            .shared
-            .history
-            .lock()
-            .unwrap()
-            .range(range.from, range.to)
+    let points = |shared: &Shared| {
+        let history = shared.history.lock().unwrap();
+        history.range(range.from, range.to)
     };
-    let background_points: Vec<_> = backgrounds.iter().map(points).collect();
-    let background_gains: Vec<_> = backgrounds.iter().map(gain).collect();
-    let voices = voices.iter().map(|voice| {
-        let mut balance = balance::analyze(
-            &points(voice),
-            &background_points,
-            gain(voice),
-            &background_gains,
-            params.max_excerpts.unwrap_or(10),
-        );
-        let mut excerpts = balance
-            .as_mut()
-            .map(|b| std::mem::take(&mut b.excerpts))
-            .unwrap_or_default();
-        excerpts.sort_by_key(|e| e.from);
-        VoiceReport {
-            device_id: voice.device.id.clone(),
-            device_name: voice.device.display_name().into(),
-            balance,
-            problem_excerpts: excerpts
-                .into_iter()
-                .map(|excerpt| TimedExcerpt {
-                    start: time(range.from + excerpt.from as i64),
-                    duration_seconds: seconds(excerpt.to - excerpt.from),
-                    excerpt,
-                })
-                .collect(),
+    let max_excerpts = params.max_excerpts.unwrap_or(10);
+    let mut reports = Vec::new();
+    for track in &tracks {
+        let mix = points(&track.shared);
+        let voices: Vec<_> = track.mics.iter().map(|mic| points(&mic.shared)).collect();
+        for (i, mic) in track.mics.iter().enumerate() {
+            let others: Vec<_> = (0..voices.len())
+                .filter(|j| *j != i)
+                .map(|j| voices[j].as_slice())
+                .collect();
+            let mut analysis = balance::analyze(&mix, &voices[i], &others, max_excerpts);
+            let mut excerpts = std::mem::take(&mut analysis.excerpts);
+            excerpts.sort_by_key(|e| e.from);
+            reports.push(VoiceReport {
+                device: track.device.display_name().into(),
+                microphone: mic.config.display_name().into(),
+                analysis,
+                problem_excerpts: excerpts
+                    .into_iter()
+                    .map(|excerpt| TimedExcerpt {
+                        start: time(range.from + excerpt.from as i64),
+                        duration_seconds: seconds(excerpt.to - excerpt.from),
+                        excerpt,
+                    })
+                    .collect(),
+            });
         }
-    });
+    }
     Ok(BalanceReport {
         range: range.into(),
-        voices: voices.collect(),
-        background_devices: backgrounds
-            .iter()
-            .map(|t| t.device.display_name().into())
-            .collect(),
+        reports,
     })
 }
 

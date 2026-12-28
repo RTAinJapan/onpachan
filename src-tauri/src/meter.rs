@@ -1,18 +1,10 @@
 //! 1 デバイス分の音声を 100ms ごとの `Point` に変換する。
 
-use std::sync::Arc;
-
 use audioadapter_buffers::direct::InterleavedSlice;
 use ebur128::{Channel, EbuR128, Mode};
-use realfft::{RealFftPlanner, RealToComplex, num_complex::Complex};
 use rubato::{Fft, FixedSync, Resampler};
 
-use crate::history::{BANDS, FLOOR_DB, Point, power_to_db};
-
-/// バンド番号 → 中心周波数 (Hz)。0 番が 50Hz。
-pub fn band_center(band: usize) -> f64 {
-    1000.0 * 10f64.powf((band as f64 - 13.0) / 10.0)
-}
+use crate::history::{FLOOR_DB, Point, power_to_db};
 
 /// Windows のチャンネル順 (FL FR FC LFE BL BR SL SR) に合わせたチャンネル割り当て。
 fn channel_map(channels: usize) -> Vec<Channel> {
@@ -35,22 +27,19 @@ pub struct Meter {
     hop_samples: usize,
     pending: Vec<f32>,
     loudness: EbuR128,
-    bands: BandAnalyzer,
     voice: VoiceDetector,
 }
 
 impl Meter {
     pub fn new(channels: usize, rate: u32) -> anyhow::Result<Self> {
         let hop_frames = rate as usize / 10;
-        let map = channel_map(channels);
         let mut loudness = EbuR128::new(channels as u32, rate, Mode::M | Mode::TRUE_PEAK)?;
-        loudness.set_channel_map(&map)?;
+        loudness.set_channel_map(&channel_map(channels))?;
         Ok(Meter {
             channels,
             hop_samples: hop_frames * channels,
             pending: Vec::new(),
             loudness,
-            bands: BandAnalyzer::new(&map, hop_frames, rate),
             voice: VoiceDetector::new(hop_frames, rate)?,
         })
     }
@@ -83,86 +72,7 @@ impl Meter {
             self.loudness.loudness_window(100)?.max(FLOOR_DB),
             power_to_db(peak * peak),
             self.voice.process(hop, self.channels)?,
-            self.bands.process(hop),
         ))
-    }
-}
-
-/// 1/3 オクターブバンドごとのパワーを、200ms の Hann 窓 (50% オーバーラップ) で求める。
-struct BandAnalyzer {
-    fft: Arc<dyn RealToComplex<f32>>,
-    window: Vec<f32>,
-    /// |X|^2 の総和を平均二乗値に直す係数。
-    scale: f64,
-    bins: [std::ops::Range<usize>; BANDS],
-    weights: Vec<f64>,
-    /// チャンネルごとの直近 200ms。
-    frames: Vec<Vec<f32>>,
-    input: Vec<f32>,
-    spectrum: Vec<Complex<f32>>,
-}
-
-impl BandAnalyzer {
-    fn new(map: &[Channel], hop_frames: usize, rate: u32) -> Self {
-        let size = hop_frames * 2;
-        let fft = RealFftPlanner::new().plan_fft_forward(size);
-        let window: Vec<f32> = (0..size)
-            .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / size as f32).cos())
-            .collect();
-        let window_power: f64 = window.iter().map(|w| (*w as f64).powi(2)).sum();
-        let edge = |hz: f64| ((hz * size as f64 / rate as f64).ceil() as usize).min(size / 2);
-        let half_band = 10f64.powf(0.05);
-        BandAnalyzer {
-            input: fft.make_input_vec(),
-            spectrum: fft.make_output_vec(),
-            fft,
-            window,
-            scale: 2.0 / (size as f64 * window_power),
-            bins: std::array::from_fn(|b| {
-                edge(band_center(b) / half_band)..edge(band_center(b) * half_band)
-            }),
-            weights: map
-                .iter()
-                .map(|ch| match ch {
-                    Channel::Unused => 0.0,
-                    Channel::DualMono => 2.0,
-                    _ => 1.0,
-                })
-                .collect(),
-            frames: vec![vec![0.0; size]; map.len()],
-        }
-    }
-
-    fn process(&mut self, hop: &[f32]) -> [f64; BANDS] {
-        let channels = self.frames.len();
-        let hop_frames = hop.len() / channels;
-        let mut powers = [0f64; BANDS];
-        for (ch, frame) in self.frames.iter_mut().enumerate() {
-            frame.copy_within(hop_frames.., 0);
-            for (dst, src) in frame[hop_frames..]
-                .iter_mut()
-                .zip(hop[ch..].iter().step_by(channels))
-            {
-                *dst = *src;
-            }
-            if self.weights[ch] == 0.0 {
-                continue;
-            }
-            for ((dst, x), w) in self.input.iter_mut().zip(frame.iter()).zip(&self.window) {
-                *dst = x * w;
-            }
-            self.fft
-                .process(&mut self.input, &mut self.spectrum)
-                .expect("バッファ長は planner の値と一致する");
-            for (power, bins) in powers.iter_mut().zip(&self.bins) {
-                let sum: f64 = self.spectrum[bins.clone()]
-                    .iter()
-                    .map(|x| x.norm_sqr() as f64)
-                    .sum();
-                *power += sum * self.scale * self.weights[ch];
-            }
-        }
-        powers.map(power_to_db)
     }
 }
 
@@ -306,25 +216,6 @@ mod tests {
         let mono = measure(&sine(1000.0, 0.1, 48_000, 1, 2.0), 1, 48_000);
         let stereo = measure(&sine(1000.0, 0.1, 48_000, 2, 2.0), 2, 48_000);
         assert!((mono.current(4).unwrap() - stereo.current(4).unwrap()).abs() < 0.05);
-    }
-
-    #[test]
-    fn band_levels_locate_a_tone_and_keep_its_power() {
-        for (hz, band) in [(50.0, 0), (160.0, 5), (1000.0, 13), (8000.0, 22)] {
-            let history = measure(&sine(hz, 0.1, 48_000, 2, 1.0), 2, 48_000);
-            let powers = history.range(history.end() - 1, history.end())[0]
-                .unwrap()
-                .band_powers();
-            let loudest = (0..BANDS)
-                .max_by(|a, b| powers[*a].total_cmp(&powers[*b]))
-                .unwrap();
-            assert_eq!(loudest, band, "{hz}Hz");
-            // 0.1^2 / 2 をステレオで足して 0.01 = -20dB
-            assert!(
-                (power_to_db(powers.iter().sum()) + 20.0).abs() < 0.6,
-                "{hz}Hz"
-            );
-        }
     }
 
     #[test]

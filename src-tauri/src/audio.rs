@@ -65,6 +65,12 @@ pub struct Shared {
     pub status: Mutex<Status>,
 }
 
+impl Shared {
+    pub fn status(&self) -> Status {
+        self.status.lock().unwrap().clone()
+    }
+}
+
 /// 監視中のデバイス。破棄すると監視も止まる。
 pub struct Monitor {
     pub shared: Arc<Shared>,
@@ -196,10 +202,10 @@ impl Timeline {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::{BANDS, FLOOR_DB, Point};
+    use crate::history::{FLOOR_DB, Point};
 
     fn points(lufs: f64, count: usize) -> Vec<Point> {
-        vec![Point::new(lufs, lufs, 0.0, [lufs; BANDS]); count]
+        vec![Point::new(lufs, lufs, 0.0); count]
     }
 
     fn loudness(history: &History, from: i64, to: i64) -> Vec<Option<f64>> {

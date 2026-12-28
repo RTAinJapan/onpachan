@@ -18,7 +18,6 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 chrono = "0.4"
 earshot = "2"
 ebur128 = "0.1"
-realfft = "3"
 rmcp = { version = "3", features = ["transport-streamable-http-server"] }
 rubato = "5"
 schemars = "1"
