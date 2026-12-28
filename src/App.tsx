@@ -51,7 +51,7 @@ function Monitor({ state, refresh }: { state: AppState; refresh: () => void }) {
       const target = e.target as HTMLElement;
       if (target.closest("input, code")) return; // コピーや貼り付けのメニューを残す。
       e.preventDefault();
-      if (!target.closest("dialog")) toggleCompact();
+      if (compact) toggleCompact();
     };
     addEventListener("contextmenu", onContextMenu);
     return () => removeEventListener("contextmenu", onContextMenu);
