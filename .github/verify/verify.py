@@ -129,12 +129,20 @@ print("== unplug")
 def ps(command):
     r = subprocess.run(["powershell", "-NoProfile", "-Command", command], capture_output=True, text=True)
     if r.stderr: print(r.stderr.strip().splitlines()[0][:200])
-def pnp(action): ps(f"Get-PnpDevice -Class AudioEndpoint | Where-Object FriendlyName -like '*VB-Audio*' | {action}-PnpDevice -Confirm:$false")
+def pnp(action):
+    """サウンド設定の「無効にする」と同じ操作。"""
+    ole = ctypes.oledll.ole32; ctypes.windll.ole32.CoInitializeEx(None, 0)
+    def guid(text): g = (ctypes.c_byte * 16)(); ole.CLSIDFromString(ctypes.c_wchar_p(text), g); return g
+    policy = ctypes.c_void_p(); ole.CoCreateInstance(guid("{870af99c-171d-4f9e-af0d-e63df40c2bc9}"), None, 23, guid("{f8679f50-850a-41cf-9c72-430f290290c8}"), ctypes.byref(policy))
+    vtable = ctypes.cast(ctypes.cast(policy, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+    for e in endpoints():
+        if "CABLE" in e[1]: ctypes.WINFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int)(vtable[14])(policy, e[3], int(action == "Enable"))
+    ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[2])(policy); ctypes.windll.ole32.CoUninitialize()
 def running(): return all(v[0] == "running" for v in states().values())
 def lost(): return all(v[0] == "unavailable" for v in states().values())
 for playing in (False, True):
     if playing: play(True); time.sleep(2)
-    pnp("Disable"); check(f"unplugging is noticed (playing={playing})", wait(lost, 10), states()); shot(f"7-unplugged-{playing}")
+    pnp("Disable"); ok = wait(lost, 10); print([e[1:3] for e in endpoints()], reasons()); check(f"unplugging is noticed (playing={playing})", ok, states()); shot(f"7-unplugged-{playing}")
     pnp("Enable"); check(f"reconnects by itself (playing={playing})", wait(running, 15), states())
     if playing: quiet(); play(True); time.sleep(5); s = states(); check("reads the tone after reconnecting", s["Loopback"][1] is not None and abs(s["Loopback"][1] + 23) < 0.3, s)
     print(reasons())
@@ -149,12 +157,12 @@ old = renderers(); [r.kill() for r in old]; print("killed", len(old)); time.slee
 check("measurement continues without the renderer", running())
 check("the window comes back by itself", wait(lambda: any(r.pid not in [o.pid for o in old] for r in renderers()), 120)); time.sleep(5); shot("9-renderer-back"); close(p)
 
-print("== soak: a = 20x faster updates, b = normal speed + MCP load, c = 20x faster, postMessage IPC")
+print("== soak: a = 20x faster updates, b = normal speed + MCP load, c = 20x faster, forced fallback IPC, reload every 5 min")
 apps = {}
 for i, (name, exe) in enumerate((("a", "soak.exe"), ("b", "onpachan.exe"), ("c", "soak-post.exe"))):
     d = pathlib.Path(rf"C:\soak\{name}"); d.mkdir(parents=True, exist_ok=True); shutil.copy(APP / exe, d / "onpachan.exe")
     c = json.loads((APP / "config.json").read_text("utf-8")); c.update(mcp_port=PORT + 1 + i, range_seconds=60, compact=False, window=dict(x=40 + 600 * i, y=40, width=1100, height=700)); (d / "config.json").write_text(json.dumps(c), "utf-8")
-    apps[name] = subprocess.Popen([str(d / "onpachan.exe")], cwd=d, env=dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=str(d / "webview")))
+    apps[name] = subprocess.Popen([str(d / "onpachan.exe")], cwd=d, env=dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=str(d / "webview")), stderr=open(OUT / f"stderr-{name}.txt", "w"))
 stop = False; count = collections.Counter()
 def hammer():
     conn = None; i = 0
@@ -172,6 +180,7 @@ ts = [threading.Thread(target=hammer), threading.Thread(target=replug)]; [t.star
 start = time.time(); minutes = float(sys.argv[1]); play(True); time.sleep(15)
 while time.time() - start < minutes * 60:
     print(f"{time.time() - start:5.0f}s", *(f"{n} {usage(p)}" for n, p in apps.items()), dict(count), sep=" | ", flush=True); time.sleep(30)
+reloads = {n: (OUT / f"stderr-{n}.txt").read_text("utf-8", "replace").count("reloading") for n in apps}; print(reloads); check("only the forced fallback reloads", reloads["a"] == reloads["b"] == 0 and reloads["c"] >= 3, reloads)
 stop = True; [t.join() for t in ts]; time.sleep(6); shot("10-after-soak")
 for i, (n, p) in enumerate(apps.items()):
     PORT_ = PORT + 1 + i; d = rpc("get_devices", port=PORT_)["devices"]; check(f"{n} still running after the soak", p.poll() is None and d[0]["status"]["state"] == "running", d[0]); p.terminate()

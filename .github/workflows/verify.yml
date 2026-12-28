@@ -37,10 +37,11 @@ jobs:
           npm run tauri build -- --no-bundle
           Copy-Item src-tauri/target/release/onpachan.exe C:\app\soak.exe
           (Get-Content src-tauri/tauri.conf.json -Raw).Replace("connect-src ipc: http://ipc.localhost", "connect-src 'none'") | Set-Content src-tauri/tauri.conf.json
+          (Get-Content src-tauri/src/lib.rs -Raw).Replace('from_secs(60 * 60)', 'from_secs(5 * 60)') | Set-Content src-tauri/src/lib.rs
           git diff --stat
           npm run tauri build -- --no-bundle
           Copy-Item src-tauri/target/release/onpachan.exe C:\app\soak-post.exe
-          git checkout src/App.tsx src-tauri/tauri.conf.json
+          git checkout src/App.tsx src-tauri/tauri.conf.json src-tauri/src/lib.rs
       - name: Build the audio API test
         run: |
           Add-Content src-tauri/src/audio/wasapi.rs (Get-Content .github/verify/hammer.rs -Raw)
@@ -65,7 +66,7 @@ jobs:
   verify:
     needs: build
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v6
@@ -94,7 +95,7 @@ jobs:
         continue-on-error: true
       - name: Verify
         run: |
-          python -u .github/verify/verify.py 15
+          python -u .github/verify/verify.py 30
       - uses: actions/upload-artifact@v6
         if: always()
         with:
