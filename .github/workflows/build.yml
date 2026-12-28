@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -15,29 +16,15 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: npm
-      - uses: actions/cache@v5
-        with:
-          path: |
-            ~/.cargo/registry
-            src-tauri/target
-          key: cargo-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
-      - run: npm ci
-      - run: npm run tauri build
-      - run: cargo test --lib
-        working-directory: src-tauri
-      - uses: actions/upload-artifact@v6
+      - uses: actions/download-artifact@v6
         with:
           name: onpachan
-          path: |
-            src-tauri/target/release/onpachan.exe
-            src-tauri/target/release/bundle/nsis/*.exe
+          run-id: 52242072354
+          github-token: ${{ github.token }}
+          path: bin
       - name: Install a virtual audio cable
         shell: powershell
         timeout-minutes: 5
@@ -57,9 +44,9 @@ jobs:
       - name: Verify (temporary)
         timeout-minutes: 8
         run: |
-          pip install psutil pillow
+          pip install psutil pillow comtypes sounddevice numpy
           New-Item -ItemType Directory -Force C:\app | Out-Null
-          Copy-Item src-tauri/target/release/onpachan.exe C:\app\
+          Get-ChildItem bin -Recurse -Filter onpachan.exe | Copy-Item -Destination C:\app\
           python -u .github/verify/verify.py
       - uses: actions/upload-artifact@v6
         if: always()

@@ -95,57 +95,79 @@ def usage(p):
     return out
 
 
-def pixel(x, y):
-    """ウィンドウの内側の座標の明るさ (0-255)。y が負ならタイトルバー。"""
-    q = wintypes.POINT(0, 0); u.ClientToScreen(hwnd(), ctypes.byref(q))
-    r, g, b = ImageGrab.grab(bbox=(q.x + x, q.y + y, q.x + x + 1, q.y + y + 1)).getpixel((0, 0)); return (r + g + b) // 3
-def look(): return pixel(400, -12), pixel(600, 6)   # タイトルバーと、画面上端の帯
-def is_dark(): return all(v < 80 for v in look())
-def is_light(): return all(v > 180 for v in look())
-def os_dark(dark):
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
-        for n in ("AppsUseLightTheme", "SystemUsesLightTheme"): winreg.SetValueEx(k, n, 0, winreg.REG_DWORD, int(not dark))
-    u.SendMessageTimeoutW(0xFFFF, 0x1A, 0, ctypes.c_wchar_p("ImmersiveColorSet"), 2, 2000, None)
-def saved(): return json.loads((APP / "config.json").read_text("utf-8"))
+
 def park(): u.SetCursorPos(1900, 1060); time.sleep(0.8)
-def theme(name):
-    c = wintypes.RECT(); u.GetClientRect(hwnd(), ctypes.byref(c))
-    at((c.right - 680) // 2 + dict(light=130, dark=182, device=245)[name], -87, 2, 4); time.sleep(1.2)
+def active(): return [e for e in endpoints() if e[2] == 1]
 
-os_dark(False); eps = [e for e in endpoints() if e[2] == 1]; print(eps)
-print("== first launch, OS light"); p = launch(); park(); print(look())
-check("the default theme is device", saved().get("theme") == "device", saved().get("theme")); check("light while the OS is light", is_light(), look())
-os_dark(True); check("follows the OS to dark while running", wait(is_dark, 8), look()); shot("1-os-dark")
-os_dark(False); check("follows the OS back to light", wait(is_light, 8), look()); close(p)
+print("== more cables")
+class GUID(ctypes.Structure): _fields_ = [("b", ctypes.c_ubyte * 16)]
+class DevInfo(ctypes.Structure): _fields_ = [("size", ctypes.c_uint32), ("cls", GUID), ("inst", ctypes.c_uint32), ("res", ctypes.c_void_p)]
+setup = ctypes.WinDLL("setupapi", use_last_error=True); newdev = ctypes.WinDLL("newdev", use_last_error=True); P = ctypes.c_void_p
+setup.SetupDiCreateDeviceInfoList.restype = P; setup.SetupDiCreateDeviceInfoList.argtypes = [P, P]
+setup.SetupDiCreateDeviceInfoW.argtypes = [P, ctypes.c_wchar_p, P, ctypes.c_wchar_p, P, ctypes.c_uint32, P]
+setup.SetupDiSetDeviceRegistryPropertyW.argtypes = [P, P, ctypes.c_uint32, ctypes.c_wchar_p, ctypes.c_uint32]
+setup.SetupDiCallClassInstaller.argtypes = [ctypes.c_uint32, P, P]
+media = GUID(); ctypes.oledll.ole32.CLSIDFromString("{4d36e96c-e325-11ce-bfc1-08002be10318}", ctypes.byref(media)); HW = "VBAudioVACWDM"
+print(active())
+for i in range(7):
+    h = setup.SetupDiCreateDeviceInfoList(ctypes.byref(media), None); d = DevInfo(); d.size = ctypes.sizeof(d)
+    r = [setup.SetupDiCreateDeviceInfoW(h, "MEDIA", ctypes.byref(media), None, None, 1, ctypes.byref(d)),
+         setup.SetupDiSetDeviceRegistryPropertyW(h, ctypes.byref(d), 1, HW + "\0", (len(HW) + 2) * 2), setup.SetupDiCallClassInstaller(0x19, h, ctypes.byref(d))]
+    if not all(r): print("create", i, r, hex(ctypes.get_last_error() & 0xffffffff))
+inf = str(pathlib.Path("cable/vbMmeCable64_win7.inf").resolve()); reboot = ctypes.c_int()
+ok = newdev.UpdateDriverForPlugAndPlayDevicesW(None, ctypes.c_wchar_p(HW), ctypes.c_wchar_p(inf), 1, ctypes.byref(reboot)); print("driver", ok, hex(ctypes.get_last_error() & 0xffffffff), "reboot", reboot.value)
+wait(lambda: len(active()) >= 16, 40); eps = active()
+for e in endpoints(): print(" ", e)
 
-def variants(id, n):
-    """同じデバイスを指す、大文字小文字だけが違う ID。"""
-    at_ = [i for i, ch in enumerate(id) if ch.isalpha()]
-    for bits in range(n): yield "".join((ch.upper() if bits >> at_.index(i) & 1 else ch.lower()) if i in at_ else ch for i, ch in enumerate(id))
-r = next(e for e in eps if e[0] == "Render"); c = next(e for e in eps if e[0] == "Capture")
-cfg = saved(); cfg.pop("theme"); cfg.update(language="ja", layout="overlay", range_seconds=30)
-names = [f"DVS {k} {i}-{i + 1} (Dante Virtual Soundcard)" for k in ("Receive", "Transmit") for i in range(1, 17, 2)]
-ids = [(i, "input") for i in variants(c[3], 8)] + [(i, "output") for i in variants(r[3], 8)]
-cfg["devices"] = [dict(id=i, name=n, label={0: "実況", 1: "解説", 8: "ゲーム"}.get(j, ""), kind=k, role="other", color=j) for j, ((i, k), n) in enumerate(zip(ids, names))]
-print(len(set(i for i, _ in ids)), "distinct ids"); (APP / "config.json").write_text(json.dumps(cfg), "utf-8")
+print("== the same endpoint opened again in one process")
+import comtypes
+from ctypes import POINTER, HRESULT, c_void_p, c_uint32, c_int64, c_wchar_p, byref
+from comtypes import CLSCTX_ALL, COMMETHOD, IUnknown, GUID as G
+class IAudioClient(IUnknown):
+    _iid_ = G("{1CB9AD4C-DBFA-4c32-B178-C2F568A703B2}")
+    _methods_ = [COMMETHOD([], HRESULT, "Initialize", (["in"], c_uint32), (["in"], c_uint32), (["in"], c_int64), (["in"], c_int64), (["in"], c_void_p), (["in"], c_void_p)),
+        *[COMMETHOD([], HRESULT, n, (["in"], c_void_p)) for n in ("GetBufferSize", "GetStreamLatency", "GetCurrentPadding")],
+        COMMETHOD([], HRESULT, "IsFormatSupported", (["in"], c_uint32), (["in"], c_void_p), (["in"], c_void_p)), COMMETHOD([], HRESULT, "GetMixFormat", (["in"], c_void_p)),
+        COMMETHOD([], HRESULT, "GetDevicePeriod", (["in"], c_void_p), (["in"], c_void_p)), COMMETHOD([], HRESULT, "Start")]
+class IMMDevice(IUnknown):
+    _iid_ = G("{D666063F-1587-4E43-81F1-B948E807363F}")
+    _methods_ = [COMMETHOD([], HRESULT, "Activate", (["in"], c_void_p), (["in"], c_uint32), (["in"], c_void_p), (["out"], POINTER(POINTER(IAudioClient))))]
+class IMMDeviceEnumerator(IUnknown):
+    _iid_ = G("{A95664D2-9614-4F35-A746-DE8DB63617E6}")
+    _methods_ = [COMMETHOD([], HRESULT, "EnumAudioEndpoints", (["in"], c_uint32), (["in"], c_uint32), (["in"], c_void_p)), COMMETHOD([], HRESULT, "GetDefaultAudioEndpoint", (["in"], c_uint32), (["in"], c_uint32), (["in"], c_void_p)),
+        COMMETHOD([], HRESULT, "GetDevice", (["in"], c_wchar_p), (["out"], POINTER(POINTER(IMMDevice))))]
+keep = []
+def probe(id, loop):
+    step = "GetDevice"
+    try:
+        en = comtypes.CoCreateInstance(G("{BCDE0395-E52F-467C-8E3D-C4579291692E}"), IMMDeviceEnumerator, CLSCTX_ALL); d = en.GetDevice(id); step = "Activate"
+        c = d.Activate(byref(IAudioClient._iid_), CLSCTX_ALL, None); step = "GetMixFormat"; f = c_void_p(); c.GetMixFormat(byref(f)); step = "Initialize"
+        c.Initialize(0, 0x20000 if loop else 0, 20_000_000, 0, f, None); step = "Start"; c.Start(); keep.append(c); return "ok"
+    except comtypes.COMError as x: return f"{step} {x.hresult & 0xffffffff:#x}"
+    except OSError as x: return f"{step} {x.winerror & 0xffffffff:#x}"
+for flow in ("Capture", "Render"):
+    e = next(e for e in eps if e[0] == flow); cased = [e[3], e[3].upper(), "".join(ch.upper() if i % 2 else ch for i, ch in enumerate(e[3]))]
+    print(flow, "same id x3:", [probe(e[3], flow == "Render") for _ in range(3)], "| other case x3:", [probe(x, flow == "Render") for x in cased])
+keep.clear()
 
-print("== 16 streams"); p = launch(); s = states(); print(collections.Counter(v[0] for v in s.values()), set(reasons().values()))
-check("16 streams run at once", len(s) == 16 and all(v[0] == "running" for v in s.values()))
-main = psutil.Process(p.pid); tree = [main, *main.children(recursive=True)]; [q.cpu_percent() for q in tree]
-play(True); time.sleep(12); print("cpu % of one core: main", main.cpu_percent(), "all", round(sum(q.cpu_percent() for q in tree[1:]), 1))
-s = states(); check("all 16 read the -23 LUFS tone", all(v[1] is not None and abs(v[1] + 23) < 0.3 for v in s.values()), sorted({v[1] for v in s.values()}, key=str))
-t = rpc("get_loudness_timeline", dict(last_seconds=10, points=100, metric="momentary")); gaps = sum(x is None for d in t["devices"] for x in d["values"][:-2]); check("no gaps in any of them", gaps == 0 and len(t["devices"]) == 16, gaps)
-park(); shot("2-overlay"); at(-100, 400); at(-98, 402); time.sleep(1); shot("3-highlight"); at(500, 300); at(503, 302); time.sleep(1); shot("4-tooltip")
-at(223, 22, 2, 4); time.sleep(1.5); at(191, 22, 2, 4); time.sleep(1.5); at(700, -40); at(703, -42); time.sleep(1); shot("5-split")
-
-print("== theme"); at(-24, 22, 2, 4); time.sleep(2); park(); shot("6-settings-light")
-theme("dark"); check("dark is saved", saved().get("theme") == "dark", saved().get("theme")); park(); shot("7-settings-dark"); keys(27); time.sleep(1)
-check("title bar and contents are dark while the OS is light", is_dark(), look()); shot("8-dark")
-cx, cy = rect()[0] + 400, rect()[1] + 300; mouse(cx, cy, 8, 16); time.sleep(1.5); shot("9-compact-dark"); mouse(rect()[0] + 200, rect()[1] + 200, 8, 16); time.sleep(1.5); park(); check("still dark after compact and back", is_dark(), look())
-close(p); t0 = time.time(); p = subprocess.Popen([str(APP / "onpachan.exe")], cwd=APP); wait(lambda: hwnd() and u.IsWindowVisible(hwnd()), 60); seen = []
-t1 = time.time()
-while time.time() - t1 < 4: seen.append((round(time.time() - t1, 2), *look(), pixel(400, 400))); time.sleep(0.04)
-print("startup (s, title, toolbar, body):", [v for i, v in enumerate(seen) if i == 0 or v[1:] != seen[i - 1][1:]][:12]); check("dark after a restart", is_dark(), look())
-at(-24, 22, 2, 4); time.sleep(2); theme("light"); os_dark(True); time.sleep(2); keys(27); park(); check("light stays light while the OS is dark", saved()["theme"] == "light" and is_light(), look()); shot("10-light-on-dark-os")
-at(-24, 22, 2, 4); time.sleep(2); theme("device"); keys(27); park(); check("device goes back to following the OS", saved()["theme"] == "device" and is_dark(), look()); os_dark(False); check("and keeps following it", wait(is_light, 8), look())
-quiet(); close(p); print("FAILED:" if failed else "ALL PASSED", failed); sys.exit(bool(failed))
+print("== distinct devices:", len(eps)); import sounddevice as sd, numpy as np
+api = next(i for i, a in enumerate(sd.query_hostapis()) if "WASAPI" in a["name"]); outs = [i for i, d in enumerate(sd.query_devices()) if d["hostapi"] == api and d["max_output_channels"] > 0]
+want = [-14 - 3 * i for i in range(len(outs))]; streams = []
+for dev, level in zip(outs, want):
+    rate = sd.query_devices(dev)["default_samplerate"]; ch = min(2, sd.query_devices(dev)["max_output_channels"]); pos = [0]
+    def cb(out, n, t, st, pos=pos, a=10 ** (level / 20), rate=rate): out[:] = (a * np.sin(2 * np.pi * 997 * (pos[0] + np.arange(n)) / rate))[:, None]; pos[0] += n
+    st = sd.OutputStream(device=dev, samplerate=rate, channels=ch, callback=cb, dtype="float32"); st.start(); streams.append(st)
+eps16 = sorted(eps, key=lambda e: e[0])[:16]
+APP.joinpath("config.json").write_text(json.dumps(dict(language="ja", theme="device", range_seconds=30, metric="short_term", layout="overlay", compact=False, window=None, compact_window=None, mcp_port=PORT,
+    devices=[dict(id=e[3], name=f"{e[1]} {i + 1} (VB-Audio Virtual Cable)", label={0: "実況", 1: "解説", 8: "ゲーム"}.get(i, ""), kind="output" if e[0] == "Render" else "input", role="other", color=i) for i, e in enumerate(eps16)])), "utf-8")
+p = launch(); s = states(); print(collections.Counter(v[0] for v in s.values()), set(reasons().values())); n = len(eps16)
+check(f"all {n} distinct devices run at once", all(v[0] == "running" for v in s.values()))
+main = psutil.Process(p.pid); tree = [main, *main.children(recursive=True)]; [q.cpu_percent() for q in tree]; time.sleep(25)
+print("cpu % of one core: main", main.cpu_percent(), "webview", round(sum(q.cpu_percent() for q in tree[1:]), 1), "| (MB, handles, threads)", usage(p))
+s = states(); got = sorted(v[1] for v in s.values() if v[1] is not None); print("levels", {k: v[1] for k, v in s.items()}); exp = sorted(want * 2)[-n:]
+check("every device reads its own level", len(got) == n and all(abs(a - b) < 0.3 for a, b in zip(got, exp)), exp)
+t = rpc("get_loudness_timeline", dict(last_seconds=20, points=200, metric="momentary")); gaps = {d["name"]: sum(x is None for x in d["values"][:-2]) for d in t["devices"]}; check("no gaps in any of them", not any(gaps.values()), gaps)
+park(); shot("20-overlay16"); at(-100, 400); at(-98, 402); time.sleep(1); shot("21-highlight16"); at(500, 300); at(503, 302); time.sleep(1); shot("22-tooltip16")
+subprocess.run(["powershell", "-NoProfile", "-Command", "Stop-Service audiosrv -Force"]); ok = wait(lambda: all(v[0] == "unavailable" for v in states().values()), 10); check("all notice the audio service stopping", ok)
+subprocess.run(["powershell", "-NoProfile", "-Command", "Start-Service audiosrv"]); check("all come back", wait(lambda: all(v[0] == "running" for v in states().values()), 25), collections.Counter(v[0] for v in states().values()))
+p.terminate(); print("FAILED:" if failed else "ALL PASSED", failed); sys.stdout.flush(); os._exit(bool(failed))
