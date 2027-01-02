@@ -122,6 +122,8 @@ pub struct Config {
     pub range_seconds: u32,
     pub metric: Metric,
     pub layout: Layout,
+    /// これを超えた音量を、画面で赤く示す (LUFS)。
+    pub threshold_lufs: f64,
     pub compact: bool,
     pub window: Option<Bounds>,
     pub compact_window: Option<Bounds>,
@@ -137,6 +139,7 @@ impl Default for Config {
             range_seconds: 300,
             metric: Metric::ShortTerm,
             layout: Layout::Split,
+            threshold_lufs: -14.0,
             compact: false,
             window: None,
             compact_window: None,
@@ -150,6 +153,8 @@ impl Config {
     /// 手で編集された値も含めて、扱える範囲に直す。
     fn sanitize(&mut self) {
         self.range_seconds = self.range_seconds.clamp(10, 24 * 60 * 60);
+        // グラフの目盛りの範囲。
+        self.threshold_lufs = self.threshold_lufs.clamp(-60.0, 0.0);
         self.devices.truncate(MAX_DEVICES);
         for i in 0..self.devices.len() {
             let (before, rest) = self.devices.split_at_mut(i);
@@ -295,11 +300,12 @@ mod tests {
         let device = r#"{"id":"a","name":"A","kind":"output","role":"background","color":3}"#;
         fs::write(
             &path,
-            format!("\u{feff}{{\"language\":\"en\",\"range_seconds\":0,\"devices\":[{device},{device}]}}"),
+            format!("\u{feff}{{\"language\":\"en\",\"range_seconds\":0,\"threshold_lufs\":5,\"devices\":[{device},{device}]}}"),
         )
         .unwrap();
         let config = load(&path).0;
         assert_eq!((config.language, config.range_seconds), (Language::En, 10));
+        assert_eq!(config.threshold_lufs, 0.0);
         assert_eq!(
             config.devices.iter().map(|d| d.color).collect::<Vec<_>>(),
             [3, 0]
@@ -342,6 +348,7 @@ mod tests {
         fs::create_dir(path.with_extension("json.tmp")).unwrap();
         let (config, written) = load(&path);
         assert_eq!(config.range_seconds, 60);
+        assert_eq!(config.threshold_lufs, -14.0);
         assert!(written.is_err());
     }
 }

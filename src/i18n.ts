@@ -39,6 +39,8 @@ const ja = {
   dark: "ダーク",
   device: "デバイス",
   deviceHint: "OSの設定に合わせる",
+  threshold: "しきい値",
+  thresholdHint: "これを超えた音量を赤く示す (LUFS)",
   port: "ポート",
   copy: "コピー",
 
@@ -89,6 +91,8 @@ const en: Record<keyof typeof ja, string> = {
   dark: "Dark",
   device: "Device",
   deviceHint: "Follow the OS setting",
+  threshold: "Threshold",
+  thresholdHint: "Levels above this are shown in red (LUFS)",
   port: "Port",
   copy: "Copy",
 
