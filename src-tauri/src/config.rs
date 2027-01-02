@@ -139,7 +139,7 @@ impl Default for Config {
             range_seconds: 300,
             metric: Metric::ShortTerm,
             layout: Layout::Split,
-            threshold_lufs: -23.0,
+            threshold_lufs: -14.0,
             compact: false,
             window: None,
             compact_window: None,
@@ -348,7 +348,7 @@ mod tests {
         fs::create_dir(path.with_extension("json.tmp")).unwrap();
         let (config, written) = load(&path);
         assert_eq!(config.range_seconds, 60);
-        assert_eq!(config.threshold_lufs, -23.0);
+        assert_eq!(config.threshold_lufs, -14.0);
         assert!(written.is_err());
     }
 }
