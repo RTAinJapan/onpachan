@@ -39,6 +39,10 @@ jobs:
         if: inputs.version
         run: npm version "${{ inputs.version }}" --no-git-tag-version --allow-same-version
       - run: npm ci
+      # キャッシュから戻したtargetには、別のバージョンのインストーラーが残っていることがある
+      - name: Remove old installers
+        run: rm -rf src-tauri/target/release/bundle
+        shell: bash
       - run: npm run tauri build
       - run: cargo test --lib
         working-directory: src-tauri
