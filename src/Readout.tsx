@@ -1,6 +1,6 @@
 import type { Live, Metric, MonitoredDevice, Stats, Status } from "./backend";
 import { Problem } from "./controls";
-import { formatLevel } from "./LoudnessChart";
+import { formatLevel, isOver } from "./LoudnessChart";
 import { type Key, useTranslate } from "./i18n";
 
 interface Props {
@@ -9,11 +9,12 @@ interface Props {
   live: Live | undefined;
   stats: Stats | undefined;
   metric: Metric;
+  threshold: number;
   onHover: (hovering: boolean) => void;
 }
 
 /** デバイス 1 台分の数値。グラフの右端、いまの音量を指すメーターの隣に置く。 */
-export function Readout({ device, name, live, stats, metric, onHover }: Props) {
+export function Readout({ device, name, live, stats, metric, threshold, onHover }: Props) {
   const t = useTranslate();
   // ラウドネスメーターで使われている略称をそのまま出す。
   const figures: [string, Key, number | null | undefined][] = [
@@ -28,7 +29,7 @@ export function Readout({ device, name, live, stats, metric, onHover }: Props) {
         <span className="line-key" style={{ background: `var(--device-${device.color})` }} />
         <span>{name}</span>
       </h2>
-      <p className="level">
+      <p className={isOver(live?.[metric], threshold) ? "level over" : "level"}>
         {live?.status.state === "unavailable" ? (
           <Unavailable status={live.status} />
         ) : (

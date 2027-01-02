@@ -48,6 +48,8 @@ export interface ViewSettings {
 
 export interface Config extends ViewSettings {
   theme: Theme;
+  /** これを超えた音量を赤く示す。 */
+  threshold_lufs: number;
   compact: boolean;
   mcp_port: number;
   devices: MonitoredDevice[];
@@ -102,6 +104,7 @@ export const backend = {
   setMicLabel: (id: string, micId: string, label: string) => invoke<void>("set_mic_label", { id, micId, label }),
   setView: (view: ViewSettings) => invoke<void>("set_view", { view }),
   setTheme: (theme: Theme) => invoke<void>("set_theme", { theme }),
+  setThreshold: (lufs: number) => invoke<void>("set_threshold", { lufs }),
   setMcpPort: (port: number) => invoke<void>("set_mcp_port", { port }),
   setCompact: (compact: boolean) => invoke<void>("set_compact", { compact }),
   live: () => invoke<Live[]>("live"),

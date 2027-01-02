@@ -85,7 +85,7 @@ function FullView({ state, chart, live, levels, act, onCompact }: FullViewProps)
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [highlight, setHighlight] = useState<string | null>(null);
   const { config } = state;
-  const { devices, layout, metric } = config;
+  const { devices, layout, metric, threshold_lufs } = config;
 
   const setView = (change: Partial<ViewSettings>) => {
     const { language, range_seconds, metric, layout } = config;
@@ -129,6 +129,7 @@ function FullView({ state, chart, live, levels, act, onCompact }: FullViewProps)
                 chart={chart}
                 levels={levels}
                 highlight={highlight}
+                threshold={threshold_lufs}
                 timeAxis={i === lanes.length - 1}
                 dense={false}
               />
@@ -141,6 +142,7 @@ function FullView({ state, chart, live, levels, act, onCompact }: FullViewProps)
                     live={live.find((l) => l.id === device.id)}
                     stats={chart?.tracks.find((track) => track.id === device.id)?.stats}
                     metric={metric}
+                    threshold={threshold_lufs}
                     onHover={(hovering) => setHighlight(hovering ? device.id : null)}
                   />
                 ))}

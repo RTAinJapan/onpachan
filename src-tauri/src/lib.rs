@@ -146,6 +146,11 @@ fn set_theme(engine: EngineState, window: WebviewWindow, theme: Theme) -> Result
 }
 
 #[tauri::command]
+fn set_threshold(engine: EngineState, lufs: f64) {
+    engine.update(|config| config.threshold_lufs = lufs);
+}
+
+#[tauri::command]
 async fn set_mcp_port(
     engine: EngineState<'_>,
     mcp: State<'_, McpServer>,
@@ -189,6 +194,7 @@ pub fn run() {
             set_label,
             set_view,
             set_theme,
+            set_threshold,
             set_mcp_port,
             set_compact,
             live,

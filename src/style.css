@@ -1,4 +1,4 @@
-/* 色はデバイスの識別と異常の表示にだけ使い、それ以外は無彩色にする。 */
+/* 色はデバイスの識別と、異常・しきい値超えの表示にだけ使い、それ以外は無彩色にする。 */
 :root {
   color-scheme: light dark;
   --plane: light-dark(#e9ecf1, #13161e);
@@ -19,6 +19,8 @@
 /* 隣り合う色が色覚によらず見分けられる順に並べてある。順番を変えないこと。
    見分けのつく色はこれ以上増やせないので、9 台目からは同じ色を繰り返す。 */
 :root {
+  /* しきい値を超えた音量。グラフの中でも使うので light-dark() では書けない。 */
+  --over: #d3222a;
   --device-0: #257de0;
   --device-1: #f47230;
   --device-2: #00b894;
@@ -38,6 +40,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
+    --over: #ff5a52;
     --device-0: #338ced;
     --device-1: #e76624;
     --device-2: #00a888;
@@ -188,6 +191,10 @@ option {
 .problem,
 .icon-button.problem {
   color: var(--problem);
+}
+
+.over {
+  color: var(--over);
 }
 
 .line-key {
@@ -386,14 +393,12 @@ main .lane:last-child .readouts {
 }
 
 .meter {
-  display: flex;
-  align-items: end;
   width: 8px;
   background: var(--grid);
 }
 
 .meter div {
-  width: 100%;
+  height: 100%;
 }
 
 .tooltip {
@@ -621,7 +626,7 @@ dialog::backdrop {
   cursor: text;
 }
 
-.mcp input {
+.settings input[type="number"] {
   width: 6ch;
   padding: 2px 0;
   border: 0;
@@ -633,7 +638,7 @@ dialog::backdrop {
   appearance: textfield;
 }
 
-.mcp input::-webkit-inner-spin-button {
+.settings input[type="number"]::-webkit-inner-spin-button {
   display: none;
 }
 

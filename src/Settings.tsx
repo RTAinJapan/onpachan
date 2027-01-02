@@ -71,6 +71,20 @@ export function Settings({ state, live, onLanguageChange, act, onClose }: Props)
             onChange={(theme) => void act(backend.setTheme(theme))}
           />
         </section>
+        <section className="row">
+          <h2>{t("threshold")}</h2>
+          <div>
+            <NumberInput
+              label={t("thresholdHint")}
+              value={config.threshold_lufs}
+              min={-60}
+              max={0}
+              step={0.1}
+              onChange={(lufs) => void act(backend.setThreshold(lufs))}
+            />{" "}
+            LUFS
+          </div>
+        </section>
         <Mcp
           key={config.mcp_port}
           port={config.mcp_port}
@@ -267,6 +281,36 @@ function MicPicker({ candidates, full, onPick }: MicPickerProps) {
   );
 }
 
+interface NumberInputProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  onChange: (value: number) => void;
+}
+
+/** 入力し終えたときに反映する。範囲外なら元の値に戻す。 */
+function NumberInput({ label, value, min, max, step, onChange }: NumberInputProps) {
+  return (
+    <input
+      type="number"
+      aria-label={label}
+      title={label}
+      min={min}
+      max={max}
+      step={step}
+      required
+      defaultValue={value}
+      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      onBlur={({ target }) => {
+        if (!target.validity.valid) target.value = String(value);
+        else if (target.valueAsNumber !== value) onChange(target.valueAsNumber);
+      }}
+    />
+  );
+}
+
 function Mcp({ port, error, onPortChange }: { port: number; error: string | null; onPortChange: (port: number) => void }) {
   const t = useTranslate();
   const url = `http://127.0.0.1:${port}/mcp`;
@@ -276,20 +320,7 @@ function Mcp({ port, error, onPortChange }: { port: number; error: string | null
       <div className="mcp">
         <code>
           http://127.0.0.1:
-          <input
-            type="number"
-            aria-label={t("port")}
-            title={t("port")}
-            min={1024}
-            max={65535}
-            required
-            defaultValue={port}
-            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-            onBlur={({ target }) => {
-              if (!target.validity.valid) target.value = String(port);
-              else if (target.valueAsNumber !== port) onPortChange(target.valueAsNumber);
-            }}
-          />
+          <NumberInput label={t("port")} value={port} min={1024} max={65535} onChange={onPortChange} />
           /mcp
         </code>
         {error && <Problem icon="warning" detail={`${t("mcpFailed")}\n${error}`} />}

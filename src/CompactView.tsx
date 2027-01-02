@@ -2,7 +2,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type MouseEvent, useEffect, useState } from "react";
 import { type Chart, type Config, type Live, type MonitoredDevice, displayName } from "./backend";
 import { IconButton } from "./controls";
-import { LoudnessChart, formatLevel } from "./LoudnessChart";
+import { LoudnessChart, formatLevel, isOver } from "./LoudnessChart";
 import { Unavailable } from "./Readout";
 import { useTranslate } from "./i18n";
 
@@ -21,7 +21,7 @@ const DENSE_WIDTH = 420;
 /** グラフと現在値だけの表示。どこをつかんでも動かせる。 */
 export function CompactView({ config, chart, live, levels, onExit }: Props) {
   const t = useTranslate();
-  const { devices, metric, layout } = config;
+  const { devices, metric, layout, threshold_lufs } = config;
   const [highlight, setHighlight] = useState<string | null>(null);
   const [size, setSize] = useState({ width: innerWidth, height: innerHeight });
 
@@ -51,6 +51,7 @@ export function CompactView({ config, chart, live, levels, onExit }: Props) {
                 name={displayName(device, devices)}
                 live={live.find((l) => l.id === device.id)}
                 metric={metric}
+                threshold={threshold_lufs}
                 onHover={(hovering) => setHighlight(hovering ? device.id : null)}
               />
             ))}
@@ -61,6 +62,7 @@ export function CompactView({ config, chart, live, levels, onExit }: Props) {
             chart={chart}
             levels={levels}
             highlight={highlight}
+            threshold={threshold_lufs}
             timeAxis={!dense && i === lanes.length - 1}
             dense={dense}
           />
@@ -76,10 +78,11 @@ interface LabelProps {
   name: string;
   live: Live | undefined;
   metric: Config["metric"];
+  threshold: number;
   onHover: (hovering: boolean) => void;
 }
 
-function Label({ device, name, live, metric, onHover }: LabelProps) {
+function Label({ device, name, live, metric, threshold, onHover }: LabelProps) {
   return (
     <span className="label" onPointerEnter={() => onHover(true)} onPointerLeave={() => onHover(false)}>
       <span className="line-key" style={{ background: `var(--device-${device.color})` }} />
@@ -87,7 +90,7 @@ function Label({ device, name, live, metric, onHover }: LabelProps) {
       {live?.status.state === "unavailable" ? (
         <Unavailable status={live.status} />
       ) : (
-        <strong>{formatLevel(live?.[metric])}</strong>
+        <strong className={isOver(live?.[metric], threshold) ? "over" : undefined}>{formatLevel(live?.[metric])}</strong>
       )}
     </span>
   );
